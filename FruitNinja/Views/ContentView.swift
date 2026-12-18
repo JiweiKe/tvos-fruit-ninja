@@ -1,4 +1,5 @@
 // 改动记录：2026-12-18 新建主界面（SpriteKit 场景 + HUD + 游戏结束重开）；同日加静音按钮；同日加首次进入校准指引（UserDefaults 标记、HUD 可重进）
+// 改动记录：2026-12-18 校准指引打开时隐藏 HUD 与底部事件文字，修与指引页文字重叠透出
 import SwiftUI
 import SpriteKit
 
@@ -32,6 +33,7 @@ struct ContentView: View {
             }
             .padding(48)
             .disabled(showGuide) // 指引打开时焦点只留在指引页按钮上
+            .opacity(showGuide ? 0 : 1) // 指引打开时 HUD 不透出，避免文字重叠
 
             if state.isGameOver, !showGuide {
                 gameOverOverlay
@@ -76,7 +78,7 @@ struct ContentView: View {
                 Text("🍉 水果忍者")
                     .font(.largeTitle.bold())
                     .foregroundStyle(.white)
-                Text("挥动遥控器切水果 · 按 Select 校准 · 也可在触控板滑动")
+                Text("手指在触控板上快速滑动切水果 · 老款遥控器/手柄可倾斜挥动")
                     .font(.callout)
                     .foregroundStyle(.white.opacity(0.75))
             }

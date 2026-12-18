@@ -1,4 +1,6 @@
 // 改动记录：2026-12-18 新建首次进入校准指引（指向中心→Select 校准→挥动试刀→完成，可跳过）
+// 改动记录：2026-12-18 新款遥控器无体感传感器，试刀改触控板横扫为主（挥动体感设备同样有效）；
+//   背景改不透明防 HUD 透出；试刀门槛下调
 import SwiftUI
 
 /// 首次进入校准指引（全屏覆盖，游戏在后面暂停）。
@@ -26,15 +28,15 @@ struct CalibrationGuideView: View {
     private enum FocusTarget { case primary, skip }
 
     /// 试刀成功门槛：刀尖横向扫过半屏以上，且出现过明显挥动角速度
-    private let swingRangeNeeded: CGFloat = 0.5
-    private let swingSpeedNeeded: Double = 2.2
+    private let swingRangeNeeded: CGFloat = 0.45
+    private let swingSpeedNeeded: Double = 1.2
     @State private var sawFastSwing = false
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.82).ignoresSafeArea()
+            Color(red: 0.04, green: 0.07, blue: 0.16).ignoresSafeArea()
             VStack(spacing: 36) {
-                Text("🎯 遥控器校准")
+                Text("🎯 操作校准")
                     .font(.system(size: 56, weight: .bold))
                     .foregroundStyle(.white)
                 stepDots
@@ -87,16 +89,16 @@ struct CalibrationGuideView: View {
     private var stepContent: some View {
         switch step {
         case 1:
-            guideCard(icon: "📺", title: "第 1 步：指向屏幕中心",
-                      detail: "握住 Siri 遥控器，像用激光笔一样\n把遥控器前端指向电视屏幕正中心")
+            guideCard(icon: "👆", title: "第 1 步：手指放上触控板",
+                      detail: "新款遥控器没有体感传感器，用手指在触控板上滑动切水果\n手指位置就是刀尖位置，快速横扫就是一刀")
         case 2:
-            guideCard(icon: "⏺️", title: "第 2 步：按 Select 校准",
-                      detail: "保持指向中心，按下遥控器触控板（Select）\n系统会把当前姿态记为刀尖中心")
+            guideCard(icon: "⏺️", title: "第 2 步：按 Select 继续",
+                      detail: "按下遥控器触控板（Select）进入试刀\n老款遥控器/带体感手柄会同时校准倾斜中心")
         case 3:
             swingTest
         default:
             guideCard(icon: "✅", title: "校准完成！",
-                      detail: "挥动遥控器就能切水果\n游戏中姿态漂了，随时按 Select 重新校准")
+                      detail: "手指在触控板上快速滑动就能切水果\n老款遥控器/带体感手柄也可倾斜挥动")
         }
     }
 
@@ -117,7 +119,7 @@ struct CalibrationGuideView: View {
     // MARK: - 第 3 步试刀：光点跟随 + 挥幅进度
     private var swingTest: some View {
         VStack(spacing: 24) {
-            Text(swingDone ? "✅ 挥动检测成功！" : "第 3 步：左右挥动试刀")
+            Text(swingDone ? "✅ 挥动检测成功！" : "第 3 步：左右横扫试刀")
                 .font(.system(size: 44, weight: .bold))
                 .foregroundStyle(swingDone ? .green : .white)
             GeometryReader { geo in
@@ -145,7 +147,7 @@ struct CalibrationGuideView: View {
                 }
             }
             .frame(width: 980, height: 300)
-            Text(swingDone ? "刀尖跟随正常" : "光点是你的刀尖，左右大挥几下切过两个水果")
+            Text(swingDone ? "刀尖跟随正常" : "光点是你的刀尖，手指在触控板上左右快速横扫切过两个水果")
                 .font(.title3)
                 .foregroundStyle(.white.opacity(0.8))
         }
