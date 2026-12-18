@@ -1,10 +1,14 @@
 # 改动记录：2026-12-18 新建 GitHub Actions tvOS 未签名编译验证
+# 改动记录：2026-12-18 改真机 arm64（appletvos）未签名编译，打包未签名 IPA 并发 GitHub Release，供 atvloadly 免费账号签名侧载
 name: Build tvOS
 
 on:
   push:
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -19,13 +23,41 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Build (tvOS Simulator, unsigned)
+      - name: Build (tvOS device, unsigned)
         run: |
           xcodebuild \
             -project FruitNinja.xcodeproj \
             -scheme FruitNinja \
-            -sdk appletvsimulator \
-            -destination 'generic/platform=tvOS Simulator' \
-            -configuration Debug \
+            -sdk appletvos \
+            -destination 'generic/platform=tvOS' \
+            -configuration Release \
+            -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
             build
+
+      - name: Package unsigned IPA
+        run: |
+          APP=$(find build/Build/Products -maxdepth 2 -name 'FruitNinja.app' | head -1)
+          echo "app: $APP"
+          test -n "$APP"
+          rm -rf Payload FruitNinja-unsigned.ipa
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry FruitNinja-unsigned.ipa Payload
+          ls -lh FruitNinja-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FruitNinja-unsigned-ipa
+          path: FruitNinja-unsigned.ipa
+
+      - name: Create GitHub Release with IPA
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: build-${{ github.run_number }}
+          body: 未签名 tvOS IPA，供 atvloadly 用免费 Apple 账号签名后侧载到 Apple TV。
+          files: FruitNinja-unsigned.ipa
