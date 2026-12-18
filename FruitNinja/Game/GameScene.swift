@@ -1,6 +1,7 @@
-// 改动记录：2026-12-18 新建游戏场景（抛射/刀光轨迹/切判定/连击/扣命/炸弹）；同日接入合成音效与静音切换；同日加校准指引模式（暂停游戏、体感数据转发给指引页）
+// 改动记录：2026-12-18 新建游戏场景（抛射/刀光轨迹/切判定/连击/扣命/炸弹）；同日接入合成音效与静音切换；同日加校准指引模式（暂停游戏、体感数据转发给指引页）；同日视觉升级：细刀光辉光丝带+果汁拖尾、木板墙背景、果汁飞溅粒子
 import QuartzCore
 import SpriteKit
+import UIKit
 
 /// 水果忍者主场景。逻辑坐标固定 1920×1080，aspectFill 适配电视。
 ///
@@ -16,14 +17,19 @@ final class GameScene: SKScene {
     private let gravity: CGFloat = -1500          // px/s²
     private let fruitRadius: CGFloat = 72
     private let minBladeSpeed: CGFloat = 900      // px/s，低于此速度不切
-    private let bladeTrailLifetime: TimeInterval = 0.12
+    private let bladeTrailLifetime: TimeInterval = 0.16
     private let comboWindow: TimeInterval = 0.45  // 连击判定窗口
 
     // MARK: - 状态
     private var fruits: [FruitNode] = []
     private var halves: [SKNode] = []
     private var bladePoints: [(point: CGPoint, time: TimeInterval)] = []
-    private var bladeNode = SKShapeNode()
+    /// 刀光三层丝带：外辉光 / 果汁色拖尾 / 白芯
+    private var bladeGlow = SKShapeNode()
+    private var bladeJuice = SKShapeNode()
+    private var bladeCore = SKShapeNode()
+    private var juiceTrailColor = SKColor(red: 0.55, green: 0.90, blue: 1.0, alpha: 1)
+    private var juiceTrailUntil: TimeInterval = 0
     private var lastUpdateTime: TimeInterval = 0
     private var spawnTimer: TimeInterval = 0
     private var nextSpawnInterval: TimeInterval = 1.1
@@ -52,14 +58,17 @@ final class GameScene: SKScene {
 
     // MARK: - 生命周期
     override func didMove(to view: SKView) {
-        backgroundColor = SKColor(red: 0.10, green: 0.16, blue: 0.28, alpha: 1)
-        bladeNode.strokeColor = SKColor(white: 1, alpha: 0.95)
-        bladeNode.lineWidth = 10
-        bladeNode.lineCap = .round
-        bladeNode.lineJoin = .round
-        bladeNode.glowWidth = 14
-        bladeNode.zPosition = 100
-        addChild(bladeNode)
+        backgroundColor = SKColor(red: 0.23, green: 0.14, blue: 0.08, alpha: 1)
+        for (node, z) in [(bladeGlow, 98), (bladeJuice, 99), (bladeCore, 100)] {
+            node.strokeColor = .clear
+            node.lineWidth = 0
+            node.zPosition = CGFloat(z)
+            node.blendMode = .add
+            addChild(node)
+        }
+        bladeGlow.fillColor = SKColor(red: 0.45, green: 0.85, blue: 1.0, alpha: 0.16)
+        bladeJuice.fillColor = juiceTrailColor.withAlphaComponent(0.45)
+        bladeCore.fillColor = SKColor(white: 1, alpha: 0.95)
         addBackdrop()
 
         motion.onBladeMove = { [weak self] normalized, angularSpeed in
@@ -97,22 +106,97 @@ final class GameScene: SKScene {
     }
 
     private func addBackdrop() {
-        // 底部草地条 + 顶部云朵，简单卡通风
-        let ground = SKShapeNode(rectOf: CGSize(width: size.width, height: 70))
-        ground.fillColor = SKColor(red: 0.25, green: 0.65, blue: 0.30, alpha: 1)
-        ground.strokeColor = .clear
-        ground.position = CGPoint(x: size.width / 2, y: 35)
-        ground.zPosition = -10
-        addChild(ground)
-        for i in 0..<5 {
-            let cloud = SKShapeNode(ellipseOf: CGSize(width: 340, height: 90))
-            cloud.fillColor = SKColor(white: 1, alpha: 0.16)
-            cloud.strokeColor = .clear
-            cloud.position = CGPoint(x: 220 + CGFloat(i) * 400,
-                                     y: size.height - 110 - CGFloat(i % 2) * 70)
-            cloud.zPosition = -10
-            addChild(cloud)
+        let bg = SKSpriteNode(texture: Self.woodTexture(size: size), size: size)
+        bg.position = CGPoint(x: size.width / 2, y: size.height / 2)
+        bg.zPosition = -20
+        addChild(bg)
+        // 中央暖光晕，突出水果
+        let glow = SKShapeNode(ellipseOf: CGSize(width: size.width * 0.95, height: size.height * 0.95))
+        glow.fillColor = SKColor(red: 1.0, green: 0.80, blue: 0.50, alpha: 0.10)
+        glow.strokeColor = .clear
+        glow.position = CGPoint(x: size.width / 2, y: size.height / 2)
+        glow.zPosition = -19
+        glow.blendMode = .add
+        addChild(glow)
+    }
+
+    /// 程序绘制木板墙：横向木板+木纹+节疤+暗角（参考正版道场背景）
+    private static func woodTexture(size: CGSize) -> SKTexture {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+            let ctx = renderer.cgContext
+            let plankH: CGFloat = 180
+            var seed: UInt64 = 1234567
+            func rnd() -> CGFloat {
+                seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                return CGFloat(seed >> 33) / CGFloat(1 << 31)
+            }
+            var y: CGFloat = 0
+            var row = 0
+            while y < size.height {
+                let tone = 0.92 + rnd() * 0.16
+                let base = UIColor(red: 0.42 * tone, green: 0.27 * tone, blue: 0.15 * tone, alpha: 1)
+                ctx.setFillColor(base.cgColor)
+                ctx.fill(CGRect(x: 0, y: y, width: size.width, height: plankH))
+                // 木纹波浪线
+                for _ in 0..<26 {
+                    let gy = y + rnd() * plankH
+                    let dark = rnd() > 0.5
+                    ctx.setStrokeColor(UIColor(red: dark ? 0.26 : 0.55,
+                                               green: dark ? 0.16 : 0.37,
+                                               blue: dark ? 0.08 : 0.20,
+                                               alpha: 0.16 + rnd() * 0.20).cgColor)
+                    ctx.setLineWidth(1 + rnd() * 2.4)
+                    ctx.move(to: CGPoint(x: 0, y: gy))
+                    var x: CGFloat = 0
+                    while x < size.width {
+                        x += 160
+                        ctx.addQuadCurve(to: CGPoint(x: x, y: gy + (rnd() - 0.5) * 14),
+                                         control: CGPoint(x: x - 80, y: gy + (rnd() - 0.5) * 20))
+                    }
+                    ctx.strokePath()
+                }
+                // 节疤
+                if rnd() > 0.45 {
+                    let kx = rnd() * size.width, ky = y + plankH * (0.3 + rnd() * 0.4)
+                    for ring in stride(from: 26.0, through: 6.0, by: -6.0) {
+                        ctx.setStrokeColor(UIColor(red: 0.24, green: 0.14, blue: 0.07, alpha: 0.5).cgColor)
+                        ctx.setLineWidth(2.4)
+                        ctx.addEllipse(in: CGRect(x: kx - ring * 1.5, y: ky - ring,
+                                                  width: ring * 3, height: ring * 2))
+                        ctx.strokePath()
+                    }
+                    ctx.setFillColor(UIColor(red: 0.18, green: 0.10, blue: 0.05, alpha: 0.9).cgColor)
+                    ctx.addEllipse(in: CGRect(x: kx - 7, y: ky - 5, width: 14, height: 10))
+                    ctx.fillPath()
+                }
+                // 板缝+高光边
+                ctx.setFillColor(UIColor(red: 0.12, green: 0.07, blue: 0.04, alpha: 1).cgColor)
+                ctx.fill(CGRect(x: 0, y: y + plankH - 5, width: size.width, height: 5))
+                ctx.setFillColor(UIColor(red: 0.62, green: 0.43, blue: 0.24, alpha: 0.55).cgColor)
+                ctx.fill(CGRect(x: 0, y: y, width: size.width, height: 3))
+                // 竖拼缝错开
+                let jointX = (CGFloat(row % 3) * 0.31 + 0.18) * size.width
+                ctx.setFillColor(UIColor(red: 0.12, green: 0.07, blue: 0.04, alpha: 0.85).cgColor)
+                ctx.fill(CGRect(x: jointX, y: y, width: 5, height: plankH))
+                y += plankH
+                row += 1
+            }
+            // 暗角
+            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                     colors: [UIColor(white: 0, alpha: 0).cgColor,
+                                              UIColor(white: 0, alpha: 0.42).cgColor] as CFArray,
+                                     locations: [0.55, 1.0]) {
+                ctx.drawRadialGradient(grad,
+                                       startCenter: CGPoint(x: size.width / 2, y: size.height / 2),
+                                       startRadius: 0,
+                                       endCenter: CGPoint(x: size.width / 2, y: size.height / 2),
+                                       endRadius: size.width * 0.72, options: [])
+            }
         }
+        return SKTexture(image: image)
     }
 
     func toggleMute() {
@@ -267,17 +351,73 @@ final class GameScene: SKScene {
         redrawBlade()
     }
 
+    /// 刀光丝带：Catmull-Rom 平滑采样，宽度按年龄收细、两端尖，
+    /// 三层叠加（外辉光/果汁色拖尾/白芯），参考正版细刀痕。
     private func redrawBlade() {
         guard bladePoints.count > 1 else {
-            bladeNode.path = nil
+            bladeGlow.path = nil
+            bladeJuice.path = nil
+            bladeCore.path = nil
             return
         }
-        let path = CGMutablePath()
-        path.move(to: bladePoints[0].point)
-        for entry in bladePoints.dropFirst() {
-            path.addLine(to: entry.point)
+        let now = bladePoints.last?.time ?? CACurrentMediaTime()
+        let pts = bladePoints.map(\.point)
+        // 平滑采样
+        var samples: [(point: CGPoint, age: CGFloat)] = []
+        let ages = bladePoints.map { CGFloat(now - $0.time) }
+        if pts.count == 2 {
+            samples = [(pts[0], ages[0]), (pts[1], ages[1])]
+        } else {
+            for i in 0..<(pts.count - 1) {
+                let p0 = pts[max(i - 1, 0)], p1 = pts[i], p2 = pts[i + 1]
+                let p3 = pts[min(i + 2, pts.count - 1)]
+                let steps = 6
+                for step in 0..<steps {
+                    let t = CGFloat(step) / CGFloat(steps)
+                    let t2 = t * t, t3 = t2 * t
+                    func cr(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat) -> CGFloat {
+                        0.5 * ((2 * b) + (-a + c) * t
+                               + (2 * a - 5 * b + 4 * c - d) * t2
+                               + (-a + 3 * b - 3 * c + d) * t3)
+                    }
+                    samples.append((CGPoint(x: cr(p0.x, p1.x, p2.x, p3.x),
+                                            y: cr(p0.y, p1.y, p2.y, p3.y)),
+                                    ages[i] + (ages[i + 1] - ages[i]) * t))
+                }
+            }
+            samples.append((pts[pts.count - 1], ages[ages.count - 1]))
         }
-        bladeNode.path = path
+        func ribbon(maxWidth: CGFloat) -> CGPath {
+            var left: [CGPoint] = []
+            var right: [CGPoint] = []
+            for i in samples.indices {
+                let prev = samples[max(i - 1, 0)].point
+                let next = samples[min(i + 1, samples.count - 1)].point
+                var dx = next.x - prev.x, dy = next.y - prev.y
+                let len = max(hypot(dx, dy), 0.001)
+                dx /= len; dy /= len
+                let life = max(0, 1 - samples[i].age / CGFloat(bladeTrailLifetime))
+                // 头部（最新）最宽、尾部收尖；最前端再收一点成刀尖
+                let headTaper: CGFloat = i == samples.count - 1 ? 0.25 : 1
+                let w = maxWidth * life * headTaper
+                let p = samples[i].point
+                left.append(CGPoint(x: p.x - dy * w, y: p.y + dx * w))
+                right.append(CGPoint(x: p.x + dy * w, y: p.y - dx * w))
+            }
+            let path = CGMutablePath()
+            path.move(to: left[0])
+            for pt in left.dropFirst() { path.addLine(to: pt) }
+            for pt in right.reversed() { path.addLine(to: pt) }
+            path.closeSubpath()
+            return path
+        }
+        let juicy = CACurrentMediaTime() < juiceTrailUntil
+        bladeJuice.fillColor = (juicy ? juiceTrailColor
+                                : SKColor(red: 0.55, green: 0.90, blue: 1.0, alpha: 1))
+            .withAlphaComponent(juicy ? 0.55 : 0.30)
+        bladeGlow.path = ribbon(maxWidth: 13)
+        bladeJuice.path = ribbon(maxWidth: 6.5)
+        bladeCore.path = ribbon(maxWidth: 2.6)
     }
 
     private func sliceAlongSegment(from a: CGPoint, to b: CGPoint,
@@ -322,7 +462,9 @@ final class GameScene: SKScene {
         }
         fruit.removeFromParent()
         sound.playSplat()
-        spawnJuice(at: fruit.position, color: fruit.kind.discColor)
+        juiceTrailColor = fruit.kind.discColor
+        juiceTrailUntil = CACurrentMediaTime() + 0.45
+        spawnJuice(at: fruit.position, color: fruit.kind.discColor, angle: bladeAngle)
 
         // 连击：窗口内连续切中累加，3 连起每刀额外 +连击数分
         if time - lastSliceTime <= comboWindow {
@@ -347,24 +489,91 @@ final class GameScene: SKScene {
         }
     }
 
-    private func spawnJuice(at position: CGPoint, color: SKColor) {
-        for _ in 0..<10 {
-            let drop = SKShapeNode(circleOfRadius: CGFloat.random(in: 5...11))
-            drop.fillColor = color
+    /// 果汁飞溅：沿刀光方向喷溅液滴+细雾+滴落，颜色随水果
+    private func spawnJuice(at position: CGPoint, color: SKColor, angle: CGFloat) {
+        // 主喷溅：液滴沿刀向两侧飞
+        for _ in 0..<26 {
+            let r = CGFloat.random(in: 3...10)
+            let drop = SKShapeNode(circleOfRadius: r)
+            drop.fillColor = color.withAlphaComponent(CGFloat.random(in: 0.55...0.95))
             drop.strokeColor = .clear
             drop.position = position
-            drop.zPosition = 50
+            drop.zPosition = 60
             addChild(drop)
-            let dx = CGFloat.random(in: -260...260)
-            let dy = CGFloat.random(in: -60...320)
+            let spread = CGFloat.random(in: -0.9...0.9)
+            let dir = angle + spread + (Bool.random() ? 0 : .pi)
+            let speed = CGFloat.random(in: 220...780)
+            let vx = cos(dir) * speed
+            let vy = sin(dir) * speed + CGFloat.random(in: 60...300)
+            let dur = TimeInterval.random(in: 0.45...0.85)
+            // 抛物线：分两段 moveBy 模拟重力
             drop.run(.sequence([
                 .group([
-                    .moveBy(x: dx, y: dy - 420, duration: 0.55),
-                    .fadeOut(withDuration: 0.55),
+                    .sequence([
+                        .moveBy(x: vx * CGFloat(dur) * 0.5, y: vy * CGFloat(dur) * 0.5,
+                                duration: dur * 0.5),
+                        .moveBy(x: vx * CGFloat(dur) * 0.5,
+                                y: vy * CGFloat(dur) * 0.5 - 520 * CGFloat(dur),
+                                duration: dur * 0.5),
+                    ]),
+                    .sequence([.scale(to: 1.25, duration: dur * 0.35),
+                               .scale(to: 0.35, duration: dur * 0.65)]),
+                    .fadeOut(withDuration: dur),
                 ]),
                 .removeFromParent(),
             ]))
         }
+        // 细雾
+        for _ in 0..<16 {
+            let mist = SKShapeNode(circleOfRadius: CGFloat.random(in: 10...24))
+            mist.fillColor = color.withAlphaComponent(0.16)
+            mist.strokeColor = .clear
+            mist.position = position
+            mist.zPosition = 59
+            mist.blendMode = .add
+            addChild(mist)
+            mist.run(.sequence([
+                .group([
+                    .moveBy(x: CGFloat.random(in: -190...190),
+                            y: CGFloat.random(in: -60...220), duration: 0.5),
+                    .scale(to: 1.9, duration: 0.5),
+                    .fadeOut(withDuration: 0.5),
+                ]),
+                .removeFromParent(),
+            ]))
+        }
+        // 滴落：大滴慢落拉长
+        for _ in 0..<6 {
+            let drip = SKShapeNode(ellipseOf: CGSize(width: CGFloat.random(in: 8...14),
+                                                     height: CGFloat.random(in: 14...24)))
+            drip.fillColor = color.withAlphaComponent(0.85)
+            drip.strokeColor = .clear
+            drip.position = CGPoint(x: position.x + CGFloat.random(in: -55...55),
+                                    y: position.y + CGFloat.random(in: -25...45))
+            drip.zPosition = 60
+            addChild(drip)
+            let dur = TimeInterval.random(in: 0.55...0.9)
+            drip.run(.sequence([
+                .group([
+                    .moveBy(x: CGFloat.random(in: -40...40), y: -560, duration: dur),
+                    .scaleY(to: 1.7, duration: dur),
+                    .fadeOut(withDuration: dur),
+                ]),
+                .removeFromParent(),
+            ]))
+        }
+        // 切面闪光
+        let flash = SKShapeNode(circleOfRadius: 46)
+        flash.fillColor = color.withAlphaComponent(0.35)
+        flash.strokeColor = .clear
+        flash.position = position
+        flash.zPosition = 58
+        flash.blendMode = .add
+        addChild(flash)
+        flash.run(.sequence([
+            .group([.scale(to: 2.4, duration: 0.28), .fadeOut(withDuration: 0.28)]),
+            .removeFromParent(),
+        ]))
     }
 
     private func explodeBomb(at position: CGPoint) {

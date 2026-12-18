@@ -1,7 +1,7 @@
-// 改动记录：2026-12-18 新建水果节点（圆形底+emoji、抛物线运动、切两半）
+// 改动记录：2026-12-18 新建水果节点（圆形底+emoji、抛物线运动、切两半）；同日改程序绘制拟真水果纹理、切开露果肉
 import SpriteKit
 
-/// 一个抛射物：圆形底 + emoji 标签。运动由 GameScene 每帧积分（不用物理引擎，手感可控）。
+/// 一个抛射物：程序绘制拟真水果纹理。运动由 GameScene 每帧积分（不用物理引擎，手感可控）。
 final class FruitNode: SKNode {
     let kind: FruitKind
     let radius: CGFloat
@@ -24,50 +24,40 @@ final class FruitNode: SKNode {
     required init?(coder aDecoder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private static func makeVisual(kind: FruitKind, radius: CGFloat) -> SKNode {
+        let sprite = SKSpriteNode(texture: FruitArt.wholeTexture(kind: kind, radius: radius),
+                                  size: CGSize(width: radius * 2, height: radius * 2))
+        // 柔和投影，水果从木背景上浮起来
+        let shadow = SKSpriteNode(texture: FruitArt.wholeTexture(kind: kind, radius: radius),
+                                  size: CGSize(width: radius * 2, height: radius * 2))
+        shadow.color = .black
+        shadow.colorBlendFactor = 1
+        shadow.alpha = 0.28
+        shadow.position = CGPoint(x: radius * 0.10, y: -radius * 0.14)
+        shadow.zPosition = -1
         let container = SKNode()
-        let disc = SKShapeNode(circleOfRadius: radius)
-        disc.fillColor = kind.discColor
-        disc.strokeColor = SKColor(white: 1, alpha: 0.35)
-        disc.lineWidth = 3
-        container.addChild(disc)
-
-        // 左上高光，营造圆润感
-        let gloss = SKShapeNode(ellipseOf: CGSize(width: radius * 0.9, height: radius * 0.45))
-        gloss.fillColor = SKColor(white: 1, alpha: 0.28)
-        gloss.strokeColor = .clear
-        gloss.position = CGPoint(x: -radius * 0.32, y: radius * 0.45)
-        gloss.zRotation = -0.6
-        container.addChild(gloss)
-
-        let label = SKLabelNode(text: kind.emoji)
-        label.fontSize = radius * 1.45
-        label.verticalAlignmentMode = .center
-        label.horizontalAlignmentMode = .center
-        label.position = CGPoint(x: 0, y: -radius * 0.06)
-        container.addChild(label)
+        container.addChild(shadow)
+        container.addChild(sprite)
         return container
     }
 
-    /// 切成两半：用 SKCropNode 分别遮住左/右半，沿刀光方向的法线飞开并旋转淡出。
+    /// 切成两半：半果纹理露果肉，沿刀光法线飞开。切面与刀光方向对齐。
     /// - Parameter bladeAngle: 刀光方向角（弧度），两半沿其垂线分离。
     func makeHalves(bladeAngle: CGFloat) -> [SKNode] {
         isSliced = true
+        let normal = CGVector(dx: -sin(bladeAngle), dy: cos(bladeAngle))
         let halves: [SKNode] = [-1, 1].map { side in
-            let crop = SKCropNode()
-            crop.addChild(Self.makeVisual(kind: kind, radius: radius))
-            let mask = SKShapeNode(rectOf: CGSize(width: radius, height: radius * 2.2))
-            mask.fillColor = .white
-            mask.strokeColor = .clear
-            // side=-1 保留左半，side=1 保留右半
-            mask.position = CGPoint(x: CGFloat(side) * radius / 2, y: 0)
-            crop.maskNode = mask
-            crop.position = position
-            crop.zRotation = zRotation
-            crop.zPosition = zPosition
-            return crop
+            let container = SKNode()
+            let sprite = SKSpriteNode(texture: FruitArt.halfTexture(kind: kind, radius: radius),
+                                      size: CGSize(width: radius * 2, height: radius * 2))
+            // 半果纹理切面在左、弧在右；side=1 弧朝 +normal，side=-1 翻转
+            sprite.xScale = CGFloat(side)
+            container.addChild(sprite)
+            container.position = position
+            container.zRotation = atan2(normal.dy, normal.dx)
+            container.zPosition = zPosition
+            return container
         }
         // 给两半打上初速（存进 userData，GameScene 统一积分）
-        let normal = CGVector(dx: -sin(bladeAngle), dy: cos(bladeAngle))
         for (index, half) in halves.enumerated() {
             let side: CGFloat = index == 0 ? -1 : 1
             let v = CGVector(
