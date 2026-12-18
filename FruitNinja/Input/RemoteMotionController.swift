@@ -1,4 +1,5 @@
 // 改动记录：2026-12-18 新建 Siri 遥控器体感输入（GameController GCMotion 姿态映射虚拟刀尖）；同日加播放/暂停键静音切换
+// 改动记录：2026-12-18 修复编译错误：GCQuaternion 无 roll/pitch 成员，新增四元数转欧拉角扩展
 import Foundation
 import GameController
 
@@ -97,4 +98,18 @@ final class RemoteMotionController {
     }
 
     private func clamp01(_ v: Double) -> Double { min(1, max(0, v)) }
+}
+
+/// GCQuaternion 只有 x/y/z/w，欧拉角需自己换算（标准四元数转欧拉，ZYX 顺序）。
+extension GCQuaternion {
+    /// 绕 x 轴转角（前后倾），弧度
+    var pitch: Double {
+        let sinp = 2 * (w * y - z * x)
+        if abs(sinp) >= 1 { return copysign(.pi / 2, sinp) }
+        return asin(sinp)
+    }
+    /// 绕 z 轴转角（左右倾），弧度
+    var roll: Double {
+        atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+    }
 }
