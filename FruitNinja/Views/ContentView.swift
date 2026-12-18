@@ -1,0 +1,131 @@
+// 改动记录：2026-12-18 新建主界面（SpriteKit 场景 + HUD + 游戏结束重开）；同日加静音按钮；同日加首次进入校准指引（UserDefaults 标记、HUD 可重进）
+import SwiftUI
+import SpriteKit
+
+struct ContentView: View {
+    @StateObject private var state = GameState()
+    @State private var isMuted = UserDefaults.standard.bool(forKey: "fruitNinjaMuted")
+    /// 首次进入显示校准指引；完成/跳过后写标记，之后靠 HUD「校准」重进
+    @State private var showGuide = !UserDefaults.standard.bool(forKey: "fruitNinjaGuideSeen")
+    @State private var guideTip = CGPoint(x: 0.5, y: 0.5)
+    @State private var guideAngularSpeed: Double = 0
+    @State private var guideCalibratedTick = 0
+    @State private var scene: GameScene = {
+        let scene = GameScene(size: CGSize(width: 1920, height: 1080))
+        scene.scaleMode = .aspectFill
+        return scene
+    }()
+
+    var body: some View {
+        ZStack {
+            SpriteView(scene: scene)
+                .ignoresSafeArea()
+
+            VStack {
+                hud
+                Spacer()
+                Text(state.lastEvent)
+                    .font(.title3.bold())
+                    .foregroundStyle(.white)
+                    .shadow(radius: 4)
+                    .padding(.bottom, 36)
+            }
+            .padding(48)
+            .disabled(showGuide) // 指引打开时焦点只留在指引页按钮上
+
+            if state.isGameOver, !showGuide {
+                gameOverOverlay
+            }
+
+            if showGuide {
+                CalibrationGuideView(
+                    tip: guideTip,
+                    angularSpeed: guideAngularSpeed,
+                    calibratedTick: guideCalibratedTick,
+                    onFinish: { closeGuide() },
+                    onSkip: { closeGuide() }
+                )
+            }
+        }
+        .onAppear {
+            scene.state = state
+            scene.onMuteChanged = { muted in isMuted = muted }
+            scene.onGuideMotion = { tip, speed in
+                guideTip = tip
+                guideAngularSpeed = speed
+            }
+            scene.onGuideCalibrated = { guideCalibratedTick += 1 }
+            scene.setGuideActive(showGuide)
+        }
+    }
+
+    private func openGuide() {
+        scene.setGuideActive(true)
+        showGuide = true
+    }
+
+    private func closeGuide() {
+        UserDefaults.standard.set(true, forKey: "fruitNinjaGuideSeen")
+        showGuide = false
+        scene.setGuideActive(false)
+    }
+
+    private var hud: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("🍉 水果忍者")
+                    .font(.largeTitle.bold())
+                    .foregroundStyle(.white)
+                Text("挥动遥控器切水果 · 按 Select 校准 · 也可在触控板滑动")
+                    .font(.callout)
+                    .foregroundStyle(.white.opacity(0.75))
+            }
+            Spacer()
+            Button("🎯 校准") { openGuide() }
+                .font(.callout.bold())
+            Button(isMuted ? "🔇 静音" : "🔊 音效") {
+                scene.toggleMute()
+            }
+            .font(.callout.bold())
+            statCard(title: "分数", value: "\(state.score)")
+            statCard(title: "连击", value: state.combo >= 2 ? "×\(state.combo)" : "—")
+            statCard(title: "生命", value: String(repeating: "❤️", count: max(state.lives, 0))
+                     + String(repeating: "🖤", count: max(3 - state.lives, 0)))
+        }
+    }
+
+    private func statCard(title: String, value: String) -> some View {
+        VStack(spacing: 4) {
+            Text(title)
+                .font(.callout)
+                .foregroundStyle(.white.opacity(0.7))
+            Text(value)
+                .font(.title.bold())
+                .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 16)
+        .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 20))
+    }
+
+    private var gameOverOverlay: some View {
+        VStack(spacing: 24) {
+            Text("游戏结束")
+                .font(.system(size: 72, weight: .bold))
+                .foregroundStyle(.white)
+            Text("得分 \(state.score) · 最高连击 ×\(state.bestCombo)")
+                .font(.title2)
+                .foregroundStyle(.white.opacity(0.85))
+            HStack(spacing: 32) {
+                Button("再来一局") {
+                    scene.restart()
+                }
+                .font(.title2.bold())
+                Button("重新校准") { openGuide() }
+                    .font(.title2.bold())
+            }
+        }
+        .padding(56)
+        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 32))
+    }
+}

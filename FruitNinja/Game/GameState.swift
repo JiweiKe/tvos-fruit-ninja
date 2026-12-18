@@ -1,0 +1,22 @@
+// 改动记录：2026-12-18 新建游戏状态（分数/命/连击，供 SwiftUI HUD 观察）
+import Foundation
+
+/// HUD 状态。GameScene 在主线程回调里改这里，ContentView 观察刷新。
+@MainActor
+final class GameState: ObservableObject {
+    @Published var score: Int = 0
+    @Published var lives: Int = 3
+    @Published var combo: Int = 0
+    @Published var bestCombo: Int = 0
+    @Published var isGameOver: Bool = false
+    @Published var lastEvent: String = "挥动遥控器或在触控板上滑动，切水果！"
+
+    func reset() {
+        score = 0
+        lives = 3
+        combo = 0
+        bestCombo = 0
+        isGameOver = false
+        lastEvent = "挥动遥控器或在触控板上滑动，切水果！"
+    }
+}

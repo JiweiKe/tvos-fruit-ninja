@@ -1,0 +1,43 @@
+# 改动记录：2026-12-18 新建 XcodeGen 工程描述（tvOS 17+，供 GitHub Actions 生成 .xcodeproj 后编译）
+name: FruitNinja
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    tvOS: "17.0"
+  createIntermediateGroups: true
+targets:
+  FruitNinja:
+    type: application
+    platform: tvOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: FruitNinja
+        excludes:
+          - "Info.plist"
+    info:
+      path: FruitNinja/Info.plist
+      properties:
+        CFBundleDisplayName: 水果忍者
+        UILaunchStoryboardName: ""
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations: {}
+    settings:
+      base:
+        # 占位 Bundle ID，上 TestFlight 前改成开发者账号名下的 ID（见 README）
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.fruitninja
+        TARGETED_DEVICE_FAMILY: "3"
+        SWIFT_VERSION: "5.9"
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+        ENABLE_PREVIEWS: "YES"
+schemes:
+  FruitNinja:
+    build:
+      targets:
+        FruitNinja: all
+    run:
+      config: Debug
+    archive:
+      config: Release
