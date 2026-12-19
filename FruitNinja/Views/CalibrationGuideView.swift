@@ -2,6 +2,7 @@
 // 改动记录：2026-12-18 新款遥控器无体感传感器，试刀改触控板横扫为主（挥动体感设备同样有效）；
 //   背景改不透明防 HUD 透出；试刀门槛下调
 // 改动记录：2026-12-19 底部加 motion 诊断小字（控制器/motion能力/回调数/ua/rr/g）
+// 改动记录：2026-12-19 加体感灵敏度低/中/高选择，试刀时可直接调并记住
 import SwiftUI
 
 /// 首次进入校准指引（全屏覆盖，游戏在后面暂停）。
@@ -18,6 +19,8 @@ struct CalibrationGuideView: View {
     let angularSpeed: Double
     let calibratedTick: Int
     let diagnostic: String
+    @Binding var sensitivity: Int
+    let onSensitivityChange: (Int) -> Void
     let onFinish: () -> Void
     let onSkip: () -> Void
 
@@ -49,6 +52,17 @@ struct CalibrationGuideView: View {
                     Button("跳过") { onSkip() }
                         .font(.title3)
                         .focused($focus, equals: .skip)
+                }
+                HStack(spacing: 16) {
+                    Text("体感灵敏度：").font(.title3.bold()).foregroundStyle(.white)
+                    ForEach(0..<3, id: \.self) { level in
+                        Button(["低", "中", "高"][level]) {
+                            sensitivity = level
+                            onSensitivityChange(level)
+                        }
+                        .font(.title3.bold())
+                        .opacity(sensitivity == level ? 1 : 0.45)
+                    }
                 }
                 Text("按菜单键也可跳过 · 之后可在右上角「校准」重新进入")
                     .font(.callout)

@@ -2,6 +2,7 @@
 // 改动记录：2026-12-18 校准指引打开时隐藏 HUD 与底部事件文字，修与指引页文字重叠透出
 // 改动记录：2026-12-19 motion 诊断文本状态，传校准页小字显示
 // 改动记录：2026-12-19 一局结束自动聚焦「再来一局」；生命数选择 3/5/10/无限（HUD+结束页，记住，下局生效）
+// 改动记录：2026-12-19 体感灵敏度低/中/高（HUD+校准页+结束页，立即生效并记住）
 import SwiftUI
 import SpriteKit
 
@@ -15,6 +16,11 @@ struct ContentView: View {
     @State private var guideCalibratedTick = 0
     @FocusState private var gameOverFocus: Bool
     @State private var motionDiagnostic = "motion诊断: 等待控制器…"
+    @State private var sensitivity: Int = {
+        let v = UserDefaults.standard.integer(forKey: "fruitNinjaMotionSensitivity")
+        return [0, 1, 2].contains(v)
+            && UserDefaults.standard.object(forKey: "fruitNinjaMotionSensitivity") != nil ? v : 1
+    }()
     @State private var scene: GameScene = {
         let scene = GameScene(size: CGSize(width: 1920, height: 1080))
         scene.scaleMode = .aspectFill
@@ -49,6 +55,8 @@ struct ContentView: View {
                     angularSpeed: guideAngularSpeed,
                     calibratedTick: guideCalibratedTick,
                     diagnostic: motionDiagnostic,
+                    sensitivity: $sensitivity,
+                    onSensitivityChange: { scene.setMotionSensitivity($0) },
                     onFinish: { closeGuide() },
                     onSkip: { closeGuide() }
                 )
@@ -100,8 +108,33 @@ struct ContentView: View {
             .font(.callout.bold())
             statCard(title: "分数", value: "\(state.score)")
             statCard(title: "连击", value: state.combo >= 2 ? "×\(state.combo)" : "—")
+            sensitivityCard
             livesCard
         }
+    }
+
+    private var sensitivityCard: some View {
+        VStack(spacing: 4) {
+            Text("体感灵敏度")
+                .font(.callout)
+                .foregroundStyle(.white.opacity(0.7))
+            HStack(spacing: 10) {
+                ForEach(0..<3, id: \.self) { level in
+                    Button(["低", "中", "高"][level]) {
+                        sensitivity = level
+                        scene.setMotionSensitivity(level)
+                    }
+                    .font(.callout.bold())
+                    .opacity(sensitivity == level ? 1 : 0.45)
+                }
+            }
+            Text(["低", "中", "高"][sensitivity])
+                .font(.title.bold())
+                .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 16)
+        .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 20))
     }
 
     private var livesCard: some View {
@@ -153,6 +186,17 @@ struct ContentView: View {
                     Button(v == 0 ? "无限" : "\(v)") { state.setLivesSetting(v) }
                         .font(.title3.bold())
                         .opacity(state.livesSetting == v ? 1 : 0.45)
+                }
+            }
+            HStack(spacing: 16) {
+                Text("体感灵敏度：").font(.title3.bold()).foregroundStyle(.white)
+                ForEach(0..<3, id: \.self) { level in
+                    Button(["低", "中", "高"][level]) {
+                        sensitivity = level
+                        scene.setMotionSensitivity(level)
+                    }
+                    .font(.title3.bold())
+                    .opacity(sensitivity == level ? 1 : 0.45)
                 }
             }
             HStack(spacing: 32) {

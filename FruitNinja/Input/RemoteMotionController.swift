@@ -10,6 +10,8 @@
 //   门槛，只要有 motion 就挂回调并 sensorsActive=true（Switch 模式手柄可能只报
 //   acceleration/rotationRate、不报 gravity 分解）；刀尖改 userAcceleration+rotationRate
 //   积分映射（平移挥动也有反应），gravity 倾斜作回中弹簧；校准页加 motion 诊断小字。
+// 改动记录：2026-12-19 真机挥动有反应但幅度小：ua/rr 积分增益提至约 3.5 倍
+//   （ua 2.2->7.7、rr 0.55->1.93），阻尼放宽，灵敏度低/中/高三档可调并记住。
 import Foundation
 import GameController
 
@@ -46,8 +48,17 @@ final class RemoteMotionController {
 
     /// 触控板灵敏度：手指到触控板边缘（±1）时刀尖超出屏幕边缘，保证能扫满全屏
     private let padGain: Double = 0.68
-    /// 体感灵敏度：gravity 分量变化 0.45g 约对应刀尖从中心到边缘
-    private let tiltGain: Double = 1.15
+    /// 体感灵敏度：gravity 分量变化约 0.33g 对应刀尖从中心到边缘
+    private let tiltGain: Double = 1.5
+    /// 灵敏度档位 0=低 1=中（默认） 2=高，UserDefaults 记住；中档即新基准增益
+    var sensitivityLevel: Int = {
+        let v = UserDefaults.standard.integer(forKey: "fruitNinjaMotionSensitivity")
+        return [0, 1, 2].contains(v)
+            && UserDefaults.standard.object(forKey: "fruitNinjaMotionSensitivity") != nil ? v : 1
+    }()
+    private var sensitivityMultiplier: Double {
+        [0.55, 1.0, 1.7][min(max(sensitivityLevel, 0), 2)]
+    }
     /// 体感积分刀尖状态（归一化坐标与速度）
     private var motionTip = CGPoint(x: 0.5, y: 0.5)
     private var motionVel = CGPoint.zero
@@ -171,12 +182,14 @@ final class RemoteMotionController {
         let dt = lastMotionTime == 0 ? 1.0 / 60.0 : min(max(now - lastMotionTime, 0.001), 0.05)
         lastMotionTime = now
         // 手柄坐标：x 右、y 上（前端）；yaw=绕 y 轴左右转，pitch=绕 x 轴上下转
-        var ax = ua.x * 2.2 + rr.y * 0.55
-        var ay = ua.y * 2.2 - rr.x * 0.55
+        // 增益为旧版约 3.5 倍（真机幅度太小），小信号死区防放大静止噪声
+        let gain = sensitivityMultiplier
+        var ax = (deadzone(ua.x, 0.03) * 7.7 + deadzone(rr.y, 0.05) * 1.93) * gain
+        var ay = (deadzone(ua.y, 0.03) * 7.7 - deadzone(rr.x, 0.05) * 1.93) * gain
         if hasGravity, let center = centerGravity {
             // 倾斜目标点弹簧：左右倾腕目标左右移，前端抬起目标上移
-            let tx = 0.5 + (g.x - center.x) * tiltGain
-            let ty = 0.5 - (g.y - center.y) * tiltGain
+            let tx = 0.5 + (g.x - center.x) * tiltGain * gain
+            let ty = 0.5 - (g.y - center.y) * tiltGain * gain
             ax += (tx - Double(motionTip.x)) * 14.0
             ay += (ty - Double(motionTip.y)) * 14.0
         } else {
@@ -186,7 +199,10 @@ final class RemoteMotionController {
         }
         motionVel.x += ax * dt
         motionVel.y += ay * dt
-        let damping = exp(-6.0 * dt)
+        // 速度封顶约 4 屏/秒，防猛挥刀尖瞬移跳过水果
+        motionVel.x = min(max(motionVel.x, -4), 4)
+        motionVel.y = min(max(motionVel.y, -4), 4)
+        let damping = exp(-4.5 * dt) // 阻尼放宽，挥动行程更长
         motionVel.x *= damping
         motionVel.y *= damping
         motionTip.x = clamp01(Double(motionTip.x) + Double(motionVel.x) * dt)
@@ -235,4 +251,7 @@ final class RemoteMotionController {
     }
 
     private func clamp01(_ v: Double) -> Double { min(1, max(0, v)) }
+    private func deadzone(_ v: Double, _ threshold: Double) -> Double {
+        abs(v) < threshold ? 0 : v
+    }
 }
