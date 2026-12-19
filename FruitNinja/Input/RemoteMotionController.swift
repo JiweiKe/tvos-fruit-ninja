@@ -6,6 +6,10 @@
 //   （microGamepad dpad reportsAbsoluteDpadValues，新遥控器可用），
 //   辅路=体感 gravity 倾斜（老遥控器/带体感手柄，attitude 不可用时也行）；
 //   同时监听全部已连接控制器，不再只取第一个带 motion 的。
+// 改动记录：2026-12-19 山弯 Q34B 手柄 S 档挥动仍没反应：去掉 hasGravityAndUserAcceleration
+//   门槛，只要有 motion 就挂回调并 sensorsActive=true（Switch 模式手柄可能只报
+//   acceleration/rotationRate、不报 gravity 分解）；刀尖改 userAcceleration+rotationRate
+//   积分映射（平移挥动也有反应），gravity 倾斜作回中弹簧；校准页加 motion 诊断小字。
 import Foundation
 import GameController
 
@@ -29,6 +33,8 @@ final class RemoteMotionController {
     var onCalibrated: (() -> Void)?
     /// 按播放/暂停键（microGamepad buttonX）静音切换回调
     var onMuteToggle: (() -> Void)?
+    /// motion 诊断文本回调（校准页小字，节流约 4 次/秒）
+    var onDiagnostic: ((String) -> Void)?
 
     private var controllers: [GCController] = []
     private var observers: [NSObjectProtocol] = []
@@ -42,6 +48,13 @@ final class RemoteMotionController {
     private let padGain: Double = 0.68
     /// 体感灵敏度：gravity 分量变化 0.45g 约对应刀尖从中心到边缘
     private let tiltGain: Double = 1.15
+    /// 体感积分刀尖状态（归一化坐标与速度）
+    private var motionTip = CGPoint(x: 0.5, y: 0.5)
+    private var motionVel = CGPoint.zero
+    private var lastMotionTime: TimeInterval = 0
+    private var motionCallbackCount = 0
+    private var lastDiagTime: TimeInterval = 0
+    private var lastDiagText = "motion: 未连接"
 
     func start() {
         let center = NotificationCenter.default
@@ -84,14 +97,18 @@ final class RemoteMotionController {
                     x: self.clamp01(0.5 + Double(x) * self.padGain),
                     y: self.clamp01(0.5 + Double(y) * self.padGain)
                 )
+                self.motionTip = tip
+                self.motionVel = .zero
                 self.emit(tip)
             }
             // Select 键重新校准体感中心（触控板路不需要校准，回调照常发给指引页）
             micro.buttonA.pressedChangedHandler = { [weak self] _, _, pressed in
                 guard pressed, let self else { return }
-                if let m = c.motion, m.hasGravityAndUserAcceleration {
+                if let m = c.motion {
                     self.centerGravity = m.gravity
                 }
+                self.motionTip = CGPoint(x: 0.5, y: 0.5)
+                self.motionVel = .zero
                 self.onCalibrated?()
             }
             // 播放/暂停键切换静音（菜单键在 tvOS 是返回/退出系统行为，不占用）
@@ -103,26 +120,29 @@ final class RemoteMotionController {
         // 手柄 A 键同样校准
         c.extendedGamepad?.buttonA.pressedChangedHandler = { [weak self] _, _, pressed in
             guard pressed, let self else { return }
-            if let m = c.motion, m.hasGravityAndUserAcceleration {
+            if let m = c.motion {
                 self.centerGravity = m.gravity
             }
             self.onCalibrated?()
         }
 
-        // 辅路：体感 gravity 倾斜 -> 刀尖（新款遥控器无传感器，motion 为 nil 或无数据）
-        if let motion = c.motion, motion.hasGravityAndUserAcceleration {
-            if motion.sensorsRequireManualActivation {
-                motion.sensorsActive = true
-            }
+        // 辅路：体感 -> 刀尖。只要有 motion 就挂回调并开传感器，不设
+        // hasGravityAndUserAcceleration 门槛：Switch 模式手柄（如山弯 Q34B S 档）
+        // 可能只报 acceleration/rotationRate，该标志为 false 时旧版直接不挂回调，
+        // 挥动毫无反应。新款遥控器 motion 为 nil 或全零，handle 里自然过滤。
+        if let motion = c.motion {
+            motion.sensorsActive = true
             motion.valueChangedHandler = { [weak self] m in
-                self?.handle(motion: m)
+                self?.handle(motion: m, controller: c)
             }
         }
+        emitDiagnostic(force: true)
     }
 
     private func detach(_ c: GCController) {
         clearHandlers(c)
         controllers.removeAll { $0 === c }
+        emitDiagnostic(force: true)
     }
 
     private func clearHandlers(_ c: GCController) {
@@ -133,19 +153,71 @@ final class RemoteMotionController {
         c.extendedGamepad?.buttonA.pressedChangedHandler = nil
     }
 
-    private func handle(motion m: GCMotion) {
+    private func handle(motion m: GCMotion, controller c: GCController) {
+        motionCallbackCount += 1
+        emitDiagnostic(controller: c, motion: m)
         let g = m.gravity
+        let ua = m.userAcceleration
+        let rr = m.rotationRate
+        let hasGravity = g.x != 0 || g.y != 0 || g.z != 0
         // 全零说明该设备实际不报体感数据（新款遥控器），不产生刀尖
-        guard g.x != 0 || g.y != 0 || g.z != 0 else { return }
-        if centerGravity == nil { centerGravity = g }
-        guard let center = centerGravity else { return }
+        guard hasGravity || ua.x != 0 || ua.y != 0 || ua.z != 0
+                || rr.x != 0 || rr.y != 0 || rr.z != 0 else { return }
+        if hasGravity, centerGravity == nil { centerGravity = g }
 
-        // 左右倾腕：gravity.x 变化 -> 刀尖左右；前端抬起：gravity.y 变负 -> 刀尖上移
-        let tip = CGPoint(
-            x: clamp01(0.5 + (g.x - center.x) * tiltGain),
-            y: clamp01(0.5 - (g.y - center.y) * tiltGain)
-        )
-        emit(tip)
+        // 积分映射：userAcceleration（平移挥动）+ rotationRate（转动挥动）
+        // 共同驱动刀尖速度，gravity 倾斜作回中弹簧，松手/静止自动回中附近。
+        let now = ProcessInfo.processInfo.systemUptime
+        let dt = lastMotionTime == 0 ? 1.0 / 60.0 : min(max(now - lastMotionTime, 0.001), 0.05)
+        lastMotionTime = now
+        // 手柄坐标：x 右、y 上（前端）；yaw=绕 y 轴左右转，pitch=绕 x 轴上下转
+        var ax = ua.x * 2.2 + rr.y * 0.55
+        var ay = ua.y * 2.2 - rr.x * 0.55
+        if hasGravity, let center = centerGravity {
+            // 倾斜目标点弹簧：左右倾腕目标左右移，前端抬起目标上移
+            let tx = 0.5 + (g.x - center.x) * tiltGain
+            let ty = 0.5 - (g.y - center.y) * tiltGain
+            ax += (tx - Double(motionTip.x)) * 14.0
+            ay += (ty - Double(motionTip.y)) * 14.0
+        } else {
+            // 无 gravity 分解时弱回中，防积分漂移钉边
+            ax += (0.5 - Double(motionTip.x)) * 3.0
+            ay += (0.5 - Double(motionTip.y)) * 3.0
+        }
+        motionVel.x += ax * dt
+        motionVel.y += ay * dt
+        let damping = exp(-6.0 * dt)
+        motionVel.x *= damping
+        motionVel.y *= damping
+        motionTip.x = clamp01(Double(motionTip.x) + Double(motionVel.x) * dt)
+        motionTip.y = clamp01(Double(motionTip.y) + Double(motionVel.y) * dt)
+        if motionTip.x <= 0 || motionTip.x >= 1 { motionVel.x = 0 }
+        if motionTip.y <= 0 || motionTip.y >= 1 { motionVel.y = 0 }
+        emit(motionTip)
+    }
+
+    /// 诊断文本：每个控制器的 motion 能力与最近数据，校准页小字显示
+    private func emitDiagnostic(controller c: GCController? = nil, motion m: GCMotion? = nil, force: Bool = false) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard force || now - lastDiagTime >= 0.25 else { return }
+        lastDiagTime = now
+        if controllers.isEmpty {
+            lastDiagText = "motion诊断: 无控制器"
+        } else {
+            lastDiagText = controllers.map { ctl in
+                let name = ctl.vendorName ?? ctl.productCategory
+                guard let mo = ctl.motion else { return "\(name): motion=nil" }
+                var line = "\(name): motion有 gravity分解=\(mo.hasGravityAndUserAcceleration ? "是" : "否") sensorsActive=\(mo.sensorsActive ? "是" : "否") 回调=\(motionCallbackCount)"
+                if ctl === c, let mm = m {
+                    line += String(format: " ua=(%.2f,%.2f,%.2f) rr=(%.2f,%.2f,%.2f) g=(%.2f,%.2f,%.2f)",
+                                   mm.userAcceleration.x, mm.userAcceleration.y, mm.userAcceleration.z,
+                                   mm.rotationRate.x, mm.rotationRate.y, mm.rotationRate.z,
+                                   mm.gravity.x, mm.gravity.y, mm.gravity.z)
+                }
+                return line
+            }.joined(separator: " | ")
+        }
+        onDiagnostic?(lastDiagText)
     }
 
     /// 统一出口：算刀尖移动速度作为等效角速度（归一化距离/秒，横扫全屏约 3~6）

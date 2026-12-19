@@ -1,5 +1,6 @@
 // 改动记录：2026-12-18 新建主界面（SpriteKit 场景 + HUD + 游戏结束重开）；同日加静音按钮；同日加首次进入校准指引（UserDefaults 标记、HUD 可重进）
 // 改动记录：2026-12-18 校准指引打开时隐藏 HUD 与底部事件文字，修与指引页文字重叠透出
+// 改动记录：2026-12-19 motion 诊断文本状态，传校准页小字显示
 import SwiftUI
 import SpriteKit
 
@@ -11,6 +12,7 @@ struct ContentView: View {
     @State private var guideTip = CGPoint(x: 0.5, y: 0.5)
     @State private var guideAngularSpeed: Double = 0
     @State private var guideCalibratedTick = 0
+    @State private var motionDiagnostic = "motion诊断: 等待控制器…"
     @State private var scene: GameScene = {
         let scene = GameScene(size: CGSize(width: 1920, height: 1080))
         scene.scaleMode = .aspectFill
@@ -44,6 +46,7 @@ struct ContentView: View {
                     tip: guideTip,
                     angularSpeed: guideAngularSpeed,
                     calibratedTick: guideCalibratedTick,
+                    diagnostic: motionDiagnostic,
                     onFinish: { closeGuide() },
                     onSkip: { closeGuide() }
                 )
@@ -57,6 +60,7 @@ struct ContentView: View {
                 guideAngularSpeed = speed
             }
             scene.onGuideCalibrated = { guideCalibratedTick += 1 }
+            scene.onMotionDiagnostic = { motionDiagnostic = $0 }
             scene.setGuideActive(showGuide)
         }
     }
