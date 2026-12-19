@@ -1,3 +1,4 @@
+// 改动记录：2026-12-19 10:44 真机X轴反取反、垂直轴补强、降延迟（弹簧14->7/阻尼4.5->3/速度封顶6）
 // 改动记录：2026-12-18 新建 Siri 遥控器体感输入（GameController GCMotion 姿态映射虚拟刀尖）；同日加播放/暂停键静音切换
 // 改动记录：2026-12-18 修复编译错误：GCQuaternion 无 roll/pitch 成员，新增四元数转欧拉角扩展
 // 改动记录：2026-12-18 体感没反应根因：2021 后 Siri Remote（2/3 代，含 2022 款 4K 配的）
@@ -185,25 +186,25 @@ final class RemoteMotionController {
         // 手柄坐标：x 右、y 上（前端）；yaw=绕 y 轴左右转，pitch=绕 x 轴上下转
         // 增益为旧版约 3.5 倍（真机幅度太小），小信号死区防放大静止噪声
         let gain = sensitivityMultiplier
-        var ax = (deadzone(ua.x, 0.015) * 20.0 + deadzone(rr.y, 0.05) * 1.93) * gain
-        var ay = (deadzone(ua.y, 0.015) * 20.0 - deadzone(rr.x, 0.05) * 1.93) * gain
+        var ax = -(deadzone(ua.x, 0.015) * 20.0 + deadzone(rr.y, 0.05) * 1.93) * gain // 真机X反了取反
+        var ay = (deadzone(ua.y, 0.015) * 28.0 + deadzone(ua.z, 0.015) * 12.0 - deadzone(rr.x, 0.03) * 3.2) * gain // 垂直补强ua.y/ua.z/rr.x
         if hasGravity, let center = centerGravity {
             // 倾斜目标点弹簧：左右倾腕目标左右移，前端抬起目标上移
-            let tx = 0.5 + (g.x - center.x) * tiltGain * gain
+            let tx = 0.5 - (g.x - center.x) * tiltGain * gain
             let ty = 0.5 - (g.y - center.y) * tiltGain * gain
-            ax += (tx - Double(motionTip.x)) * 14.0
-            ay += (ty - Double(motionTip.y)) * 14.0
+            ax += (tx - Double(motionTip.x)) * 7.0
+            ay += (ty - Double(motionTip.y)) * 7.0
         } else {
             // 无 gravity 分解时弱回中，防积分漂移钉边
-            ax += (0.5 - Double(motionTip.x)) * 3.0
+            ax += (0.5 - Double(motionTip.x)) * 1.5
             ay += (0.5 - Double(motionTip.y)) * 3.0
         }
         motionVel.x += ax * dt
         motionVel.y += ay * dt
         // 速度封顶约 4 屏/秒，防猛挥刀尖瞬移跳过水果
-        motionVel.x = min(max(motionVel.x, -4), 4)
-        motionVel.y = min(max(motionVel.y, -4), 4)
-        let damping = exp(-4.5 * dt) // 阻尼放宽，挥动行程更长
+        motionVel.x = min(max(motionVel.x, -6), 6)
+        motionVel.y = min(max(motionVel.y, -6), 6)
+        let damping = exp(-3.0 * dt) // 阻尼放宽，挥动行程更长
         motionVel.x *= damping
         motionVel.y *= damping
         motionTip.x = clamp01(Double(motionTip.x) + Double(motionVel.x) * dt)

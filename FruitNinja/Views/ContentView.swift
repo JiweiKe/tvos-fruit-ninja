@@ -5,6 +5,7 @@
 // 改动记录：2026-12-19 体感灵敏度低/中/高（HUD+校准页+结束页，立即生效并记住）
 // 改动记录：2026-12-19 10:25 HUD重排（用户实机反馈）：标题/说明定宽不逐字换行、分数连击单行、灵敏度/生命框缩小与分数框等高、按钮改小胶囊样式防tvOS默认大按钮撑爆顶部栏；连击×1也显示
 import SwiftUI
+import UIKit
 import SpriteKit
 
 struct ContentView: View {
@@ -65,6 +66,7 @@ struct ContentView: View {
             }
         }
         .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = true // 游戏全程防屏保
             scene.state = state
             scene.onMuteChanged = { muted in isMuted = muted }
             scene.onGuideMotion = { tip, speed in
