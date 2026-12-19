@@ -10,6 +10,7 @@
 //   门槛，只要有 motion 就挂回调并 sensorsActive=true（Switch 模式手柄可能只报
 //   acceleration/rotationRate、不报 gravity 分解）；刀尖改 userAcceleration+rotationRate
 //   积分映射（平移挥动也有反应），gravity 倾斜作回中弹簧；校准页加 motion 诊断小字。
+// 改动记录：2026-12-19 10:30 平挥动作小、转动才灵敏：ua平移权重7.7->20.0（约2.6倍），ua死区0.03->0.015防吃小信号
 // 改动记录：2026-12-19 真机挥动有反应但幅度小：ua/rr 积分增益提至约 3.5 倍
 //   （ua 2.2->7.7、rr 0.55->1.93），阻尼放宽，灵敏度低/中/高三档可调并记住。
 import Foundation
@@ -184,8 +185,8 @@ final class RemoteMotionController {
         // 手柄坐标：x 右、y 上（前端）；yaw=绕 y 轴左右转，pitch=绕 x 轴上下转
         // 增益为旧版约 3.5 倍（真机幅度太小），小信号死区防放大静止噪声
         let gain = sensitivityMultiplier
-        var ax = (deadzone(ua.x, 0.03) * 7.7 + deadzone(rr.y, 0.05) * 1.93) * gain
-        var ay = (deadzone(ua.y, 0.03) * 7.7 - deadzone(rr.x, 0.05) * 1.93) * gain
+        var ax = (deadzone(ua.x, 0.015) * 20.0 + deadzone(rr.y, 0.05) * 1.93) * gain
+        var ay = (deadzone(ua.y, 0.015) * 20.0 - deadzone(rr.x, 0.05) * 1.93) * gain
         if hasGravity, let center = centerGravity {
             // 倾斜目标点弹簧：左右倾腕目标左右移，前端抬起目标上移
             let tx = 0.5 + (g.x - center.x) * tiltGain * gain
