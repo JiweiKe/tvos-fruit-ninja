@@ -1,5 +1,5 @@
 // 改动记录：2026-12-18 新建游戏场景（抛射/刀光轨迹/切判定/连击/扣命/炸弹）；同日接入合成音效与静音切换；同日加校准指引模式（暂停游戏、体感数据转发给指引页）；同日视觉升级：细刀光辉光丝带+果汁拖尾、木板墙背景、果汁飞溅粒子
-// 改动记录：2026-12-19 转发 motion 诊断文本给校准页
+// 改动记录：2026-12-19 转发 motion 诊断文本给校准页；无限生命不扣命不结束
 import QuartzCore
 import SpriteKit
 import UIKit
@@ -630,6 +630,7 @@ final class GameScene: SKScene {
     @MainActor
     private func loseLife() {
         guard let state, running else { return }
+        if state.isInfiniteLives { return }
         state.lives -= 1
         if state.lives <= 0 {
             state.lives = 0

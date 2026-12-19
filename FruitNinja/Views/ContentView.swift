@@ -1,7 +1,7 @@
 // 改动记录：2026-12-18 新建主界面（SpriteKit 场景 + HUD + 游戏结束重开）；同日加静音按钮；同日加首次进入校准指引（UserDefaults 标记、HUD 可重进）
 // 改动记录：2026-12-18 校准指引打开时隐藏 HUD 与底部事件文字，修与指引页文字重叠透出
 // 改动记录：2026-12-19 motion 诊断文本状态，传校准页小字显示
-// 改动记录：2026-12-19 一局结束自动聚焦「再来一局」
+// 改动记录：2026-12-19 一局结束自动聚焦「再来一局」；生命数选择 3/5/10/无限（HUD+结束页，记住，下局生效）
 import SwiftUI
 import SpriteKit
 
@@ -100,9 +100,29 @@ struct ContentView: View {
             .font(.callout.bold())
             statCard(title: "分数", value: "\(state.score)")
             statCard(title: "连击", value: state.combo >= 2 ? "×\(state.combo)" : "—")
-            statCard(title: "生命", value: String(repeating: "❤️", count: max(state.lives, 0))
-                     + String(repeating: "🖤", count: max(3 - state.lives, 0)))
+            livesCard
         }
+    }
+
+    private var livesCard: some View {
+        VStack(spacing: 4) {
+            Text("生命（下局生效）")
+                .font(.callout)
+                .foregroundStyle(.white.opacity(0.7))
+            HStack(spacing: 10) {
+                ForEach([3, 5, 10, 0], id: \.self) { v in
+                    Button(v == 0 ? "无限" : "\(v)") { state.setLivesSetting(v) }
+                        .font(.callout.bold())
+                        .opacity(state.livesSetting == v ? 1 : 0.45)
+                }
+            }
+            Text(state.isInfiniteLives ? "∞" : "❤️×\(state.lives)")
+                .font(.title.bold())
+                .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 16)
+        .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 20))
     }
 
     private func statCard(title: String, value: String) -> some View {
@@ -127,6 +147,14 @@ struct ContentView: View {
             Text("得分 \(state.score) · 最高连击 ×\(state.bestCombo)")
                 .font(.title2)
                 .foregroundStyle(.white.opacity(0.85))
+            HStack(spacing: 16) {
+                Text("生命：").font(.title3.bold()).foregroundStyle(.white)
+                ForEach([3, 5, 10, 0], id: \.self) { v in
+                    Button(v == 0 ? "无限" : "\(v)") { state.setLivesSetting(v) }
+                        .font(.title3.bold())
+                        .opacity(state.livesSetting == v ? 1 : 0.45)
+                }
+            }
             HStack(spacing: 32) {
                 Button("再来一局") {
                     scene.restart()
