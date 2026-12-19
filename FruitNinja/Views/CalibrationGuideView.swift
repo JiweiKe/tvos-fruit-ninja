@@ -1,213 +1,285 @@
-// 改动记录：2026-12-18 新建首次进入校准指引（指向中心→Select 校准→挥动试刀→完成，可跳过）
-// 改动记录：2026-12-18 新款遥控器无体感传感器，试刀改触控板横扫为主（挥动体感设备同样有效）；
-//   背景改不透明防 HUD 透出；试刀门槛下调
-// 改动记录：2026-12-19 底部加 motion 诊断小字（控制器/motion能力/回调数/ua/rr/g）
-// 改动记录：2026-12-19 加体感灵敏度低/中/高选择，试刀时可直接调并记住
+// 改动记录：2026-12-19 11:32 校准重做（用户要求）：去掉遥控器校准步骤，改为手柄复杂校准单页——
+//   实时刀尖光点+轨迹、上下左右/斜向 8 方向逐个引导打勾（须回中后测下一方向）、
+//   灵敏度低/中/高实时调、ua/rr 实时数值条、按手柄 A 键回中校准。
+// 改动记录：2026-12-18 新建首次进入校准指引；同日试刀改触控板横扫；2026-12-19 加诊断小字与灵敏度选择（旧版四步已废弃）
 import SwiftUI
 
-/// 首次进入校准指引（全屏覆盖，游戏在后面暂停）。
+/// 手柄体感校准（全屏覆盖，游戏在后面暂停）。
 ///
-/// 四步：1 握遥控器指向屏幕中心；2 按 Select 校准中心姿态；
-/// 3 左右挥动试刀——虚拟刀尖光点实时跟随，挥幅够大自动打勾；
-/// 4 完成进入游戏。菜单键或「跳过」随时退出；之后可从 HUD「校准」重进。
-///
-/// 数据由 ContentView 注入：tip 为归一化刀尖坐标（原点左下，与场景一致），
-/// calibratedTick 每按一次 Select 校准 +1。无体感设备（模拟器）时光点不动，
-/// 第 3 步可用「挥好了」按钮手动完成，不卡死。
+/// 左侧测试区：刀尖光点实时跟随 + 最近轨迹，8 个方向目标逐个引导——
+/// 当前方向高亮，挥到该方向打勾，刀尖回中后自动测下一方向。
+/// 右侧：ua（平移加速度）/rr（转动角速度）六轴实时数值条。
+/// 手柄指向屏幕中心按 A 键 = 回中校准（中心姿态+刀尖归中）。
+/// 遥控器不需要校准，触控板滑动在游戏里直接可用；无手柄时点「完成」即可进游戏。
 struct CalibrationGuideView: View {
     let tip: CGPoint
     let angularSpeed: Double
     let calibratedTick: Int
     let diagnostic: String
+    let sample: MotionSample
     @Binding var sensitivity: Int
     let onSensitivityChange: (Int) -> Void
     let onFinish: () -> Void
     let onSkip: () -> Void
 
-    @State private var step = 1
-    @State private var swingDone = false
-    @State private var minTipX: CGFloat = 0.5
-    @State private var maxTipX: CGFloat = 0.5
+    /// 8 方向：名称、箭头、单位向量（tip 坐标原点左下，y 向上为正）
+    private struct Direction: Identifiable {
+        let id: Int
+        let name: String
+        let arrow: String
+        let dx: Double
+        let dy: Double
+    }
+    private let directions: [Direction] = [
+        .init(id: 0, name: "右", arrow: "➡️", dx: 1, dy: 0),
+        .init(id: 1, name: "左", arrow: "⬅️", dx: -1, dy: 0),
+        .init(id: 2, name: "上", arrow: "⬆️", dx: 0, dy: 1),
+        .init(id: 3, name: "下", arrow: "⬇️", dx: 0, dy: -1),
+        .init(id: 4, name: "右上", arrow: "↗️", dx: 0.707, dy: 0.707),
+        .init(id: 5, name: "左上", arrow: "↖️", dx: -0.707, dy: 0.707),
+        .init(id: 6, name: "右下", arrow: "↘️", dx: 0.707, dy: -0.707),
+        .init(id: 7, name: "左下", arrow: "↙️", dx: -0.707, dy: -0.707),
+    ]
+
+    @State private var done: Set<Int> = []
+    @State private var current = 0
+    @State private var needRecenter = false
+    @State private var trail: [CGPoint] = []
+    @State private var recenterFlash = false
     @FocusState private var focus: FocusTarget?
+    private enum FocusTarget { case finish, restart, skip }
 
-    private enum FocusTarget { case primary, skip }
-
-    /// 试刀成功门槛：刀尖横向扫过半屏以上，且出现过明显挥动角速度
-    private let swingRangeNeeded: CGFloat = 0.45
-    private let swingSpeedNeeded: Double = 1.2
-    @State private var sawFastSwing = false
+    private var allDone: Bool { done.count == directions.count }
+    /// 挥到方向的判定：刀尖离中心距离够大且方向夹角够小（斜向门槛略低）
+    private func reached(_ d: Direction, tip: CGPoint) -> Bool {
+        let vx = Double(tip.x) - 0.5
+        let vy = Double(tip.y) - 0.5
+        let dist = hypot(vx, vy)
+        let threshold = (d.dx != 0 && d.dy != 0) ? 0.20 : 0.26
+        guard dist >= threshold else { return false }
+        let dot = (vx * d.dx + vy * d.dy) / dist
+        return dot > 0.82 // 夹角约 <35°
+    }
+    private var nearCenter: Bool {
+        hypot(Double(tip.x) - 0.5, Double(tip.y) - 0.5) < 0.13
+    }
 
     var body: some View {
         ZStack {
             Color(red: 0.04, green: 0.07, blue: 0.16).ignoresSafeArea()
-            VStack(spacing: 36) {
-                Text("🎯 操作校准")
-                    .font(.system(size: 56, weight: .bold))
-                    .foregroundStyle(.white)
-                stepDots
-                stepContent
-                    .frame(height: 430)
-                HStack(spacing: 32) {
-                    primaryButton
-                    Button("跳过") { onSkip() }
-                        .font(.title3)
-                        .focused($focus, equals: .skip)
+            VStack(spacing: 22) {
+                HStack(spacing: 28) {
+                    Text("🎮 手柄校准")
+                        .font(.system(size: 48, weight: .bold))
+                        .foregroundStyle(.white)
+                    Text(instruction)
+                        .font(.system(size: 36, weight: .bold))
+                        .foregroundStyle(allDone ? .green : .yellow)
+                    Spacer()
+                    Text("进度 \(done.count)/8")
+                        .font(.title2.bold())
+                        .foregroundStyle(.white.opacity(0.85))
                 }
-                HStack(spacing: 16) {
-                    Text("体感灵敏度：").font(.title3.bold()).foregroundStyle(.white)
-                    ForEach(0..<3, id: \.self) { level in
-                        Button(["低", "中", "高"][level]) {
-                            sensitivity = level
-                            onSensitivityChange(level)
-                        }
-                        .font(.title3.bold())
-                        .opacity(sensitivity == level ? 1 : 0.45)
-                    }
+                HStack(alignment: .top, spacing: 28) {
+                    testArea
+                    sidePanel
                 }
-                Text("按菜单键也可跳过 · 之后可在右上角「校准」重新进入")
-                    .font(.callout)
-                    .foregroundStyle(.white.opacity(0.6))
+                bottomBar
                 Text(diagnostic)
-                    .font(.system(size: 20, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.45))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
+                    .font(.system(size: 18, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.4))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
-            .padding(64)
+            .padding(.horizontal, 56)
+            .padding(.vertical, 36)
         }
-        .onAppear { focus = .primary }
+        .onAppear { focus = .finish }
         .onExitCommand { onSkip() }
         .onChange(of: calibratedTick) { _, _ in
-            // 第 2 步按 Select 校准成功（RemoteMotionController 已记录中心姿态）
-            if step == 2 { advance(to: 3) }
+            // 按 A 回中校准成功：闪一下提示，轨迹清空
+            trail.removeAll()
+            recenterFlash = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { recenterFlash = false }
         }
         .onChange(of: tip) { _, newTip in
-            guard step == 3, !swingDone else { return }
-            minTipX = min(minTipX, newTip.x)
-            maxTipX = max(maxTipX, newTip.x)
-            if angularSpeed > swingSpeedNeeded { sawFastSwing = true }
-            if sawFastSwing, maxTipX - minTipX >= swingRangeNeeded {
-                swingDone = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
-                    advance(to: 4)
+            if trail.last.map({ hypot($0.x - newTip.x, $0.y - newTip.y) > 0.004 }) ?? true {
+                trail.append(newTip)
+                if trail.count > 45 { trail.removeFirst(trail.count - 45) }
+            }
+            guard !allDone else { return }
+            if needRecenter {
+                if nearCenter { needRecenter = false }
+                return
+            }
+            let d = directions[current]
+            if reached(d, tip: newTip) {
+                done.insert(d.id)
+                if let next = directions.first(where: { !done.contains($0.id) }) {
+                    current = next.id
+                    needRecenter = true
                 }
             }
         }
     }
 
-    // MARK: - 步骤指示
-    private var stepDots: some View {
-        HStack(spacing: 16) {
-            ForEach(1...4, id: \.self) { i in
+    private var instruction: String {
+        if allDone { return "✅ 8 个方向全部通过！" }
+        if needRecenter { return "刀尖回中后测下一方向…" }
+        let d = directions[current]
+        return "向\(d.name)挥 \(d.arrow)"
+    }
+
+    // MARK: - 左侧测试区：光点+轨迹+方向目标
+    private var testArea: some View {
+        GeometryReader { geo in
+            let w = geo.size.width, h = geo.size.height
+            ZStack {
+                RoundedRectangle(cornerRadius: 24).fill(Color.white.opacity(0.08))
+                // 网格
+                ForEach(1..<4, id: \.self) { i in
+                    Rectangle().fill(Color.white.opacity(0.10))
+                        .frame(width: 1.5, height: h)
+                        .position(x: w * CGFloat(i) / 4, y: h / 2)
+                    Rectangle().fill(Color.white.opacity(0.10))
+                        .frame(width: w, height: 1.5)
+                        .position(x: w / 2, y: h * CGFloat(i) / 4)
+                }
+                // 中心圈（回中判定区）
+                Circle().stroke(Color.white.opacity(0.35), lineWidth: 2)
+                    .frame(width: w * 0.26, height: w * 0.26)
+                    .position(x: w / 2, y: h / 2)
+                Text("中心").font(.callout).foregroundStyle(.white.opacity(0.5))
+                    .position(x: w / 2, y: h / 2 + w * 0.16)
+                // 8 方向目标
+                ForEach(directions) { d in
+                    targetChip(d)
+                        .position(x: w * (0.5 + CGFloat(d.dx) * 0.42),
+                                  y: h * (0.5 - CGFloat(d.dy) * 0.40))
+                }
+                // 轨迹
+                Path { path in
+                    guard let first = trail.first else { return }
+                    path.move(to: CGPoint(x: w * first.x, y: h * (1 - first.y)))
+                    for p in trail.dropFirst() {
+                        path.addLine(to: CGPoint(x: w * p.x, y: h * (1 - p.y)))
+                    }
+                }
+                .stroke(Color.cyan.opacity(0.75),
+                        style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round))
+                // 刀尖光点
                 Circle()
-                    .fill(i <= step ? Color.yellow : Color.white.opacity(0.3))
-                    .frame(width: 18, height: 18)
+                    .fill(allDone ? Color.green : Color.yellow)
+                    .frame(width: 36, height: 36)
+                    .shadow(color: .yellow, radius: 18)
+                    .position(x: w * tip.x, y: h * (1 - tip.y))
             }
         }
+        .frame(width: 1180, height: 640)
     }
 
-    @ViewBuilder
-    private var stepContent: some View {
-        switch step {
-        case 1:
-            guideCard(icon: "👆", title: "第 1 步：手指放上触控板",
-                      detail: "新款遥控器没有体感传感器，用手指在触控板上滑动切水果\n手指位置就是刀尖位置，快速横扫就是一刀")
-        case 2:
-            guideCard(icon: "⏺️", title: "第 2 步：按 Select 继续",
-                      detail: "按下遥控器触控板（Select）进入试刀\n老款遥控器/带体感手柄会同时校准倾斜中心")
-        case 3:
-            swingTest
-        default:
-            guideCard(icon: "✅", title: "校准完成！",
-                      detail: "手指在触控板上快速滑动就能切水果\n老款遥控器/带体感手柄也可倾斜挥动")
-        }
+    private func targetChip(_ d: Direction) -> some View {
+        let isDone = done.contains(d.id)
+        let isCurrent = !allDone && current == d.id && !needRecenter
+        return Text(isDone ? "✅" : d.arrow)
+            .font(.system(size: 44))
+            .frame(width: 92, height: 92)
+            .background(
+                (isDone ? Color.green.opacity(0.35)
+                 : isCurrent ? Color.yellow.opacity(0.45)
+                 : Color.white.opacity(0.12)),
+                in: Circle())
+            .overlay(Circle().stroke(isCurrent ? Color.yellow : .clear, lineWidth: 4))
+            .scaleEffect(isCurrent ? 1.18 : 1)
     }
 
-    private func guideCard(icon: String, title: String, detail: String) -> some View {
-        VStack(spacing: 28) {
-            Text(icon).font(.system(size: 110))
-            Text(title)
-                .font(.system(size: 44, weight: .bold))
-                .foregroundStyle(.white)
-            Text(detail)
-                .font(.title2)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.white.opacity(0.85))
-                .lineSpacing(10)
-        }
-    }
-
-    // MARK: - 第 3 步试刀：光点跟随 + 挥幅进度
-    private var swingTest: some View {
-        VStack(spacing: 24) {
-            Text(swingDone ? "✅ 挥动检测成功！" : "第 3 步：左右横扫试刀")
-                .font(.system(size: 44, weight: .bold))
-                .foregroundStyle(swingDone ? .green : .white)
-            GeometryReader { geo in
-                ZStack {
-                    RoundedRectangle(cornerRadius: 24)
-                        .fill(Color.white.opacity(0.10))
-                    // 中心十字参考
-                    Rectangle().fill(Color.white.opacity(0.25))
-                        .frame(width: 2, height: geo.size.height)
-                        .position(x: geo.size.width / 2, y: geo.size.height / 2)
-                    Rectangle().fill(Color.white.opacity(0.25))
-                        .frame(width: geo.size.width, height: 2)
-                        .position(x: geo.size.width / 2, y: geo.size.height / 2)
-                    Text("🍉").font(.system(size: 64))
-                        .position(x: geo.size.width * 0.22, y: geo.size.height * 0.5)
-                    Text("🍊").font(.system(size: 64))
-                        .position(x: geo.size.width * 0.78, y: geo.size.height * 0.5)
-                    // 虚拟刀尖光点（tip 原点左下，SwiftUI 原点左上，y 翻转）
-                    Circle()
-                        .fill(swingDone ? Color.green : Color.yellow)
-                        .frame(width: 34, height: 34)
-                        .shadow(color: .yellow, radius: 16)
-                        .position(x: geo.size.width * tip.x,
-                                  y: geo.size.height * (1 - tip.y))
+    // MARK: - 右侧面板：数值条+灵敏度+回中
+    private var sidePanel: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(sample.controllerName)
+                .font(.title3.bold()).foregroundStyle(.white)
+                .lineLimit(1)
+            Text("平移加速度 ua (g)").font(.callout.bold()).foregroundStyle(.white.opacity(0.7))
+            valueBar("x", sample.uax, scale: 1.5, color: .cyan)
+            valueBar("y", sample.uay, scale: 1.5, color: .cyan)
+            valueBar("z", sample.uaz, scale: 1.5, color: .cyan)
+            Text("转动角速度 rr (rad/s)").font(.callout.bold()).foregroundStyle(.white.opacity(0.7))
+            valueBar("x", sample.rrx, scale: 6, color: .orange)
+            valueBar("y", sample.rry, scale: 6, color: .orange)
+            valueBar("z", sample.rrz, scale: 6, color: .orange)
+            Text(String(format: "刀尖 (%.2f, %.2f) 速度 %.1f",
+                        Double(tip.x), Double(tip.y), angularSpeed))
+                .font(.system(size: 22, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.8))
+            Divider().background(.white.opacity(0.3))
+            Text(recenterFlash ? "✅ 已回中校准" : "手柄指向屏幕中心，按 A 键回中校准")
+                .font(.title3.bold())
+                .foregroundStyle(recenterFlash ? .green : .white)
+            HStack(spacing: 12) {
+                Text("灵敏度").font(.title3.bold()).foregroundStyle(.white)
+                ForEach(0..<3, id: \.self) { level in
+                    Button(["低", "中", "高"][level]) {
+                        sensitivity = level
+                        onSensitivityChange(level)
+                    }
+                    .font(.title3.bold())
+                    .opacity(sensitivity == level ? 1 : 0.4)
                 }
             }
-            .frame(width: 980, height: 300)
-            Text(swingDone ? "刀尖跟随正常" : "光点是你的刀尖，手指在触控板上左右快速横扫切过两个水果")
+            Text("挥不动/幅度小就调高；乱飘调低。\n遥控器不用校准，触控板滑动直接切。")
+                .font(.callout)
+                .foregroundStyle(.white.opacity(0.65))
+                .lineSpacing(6)
+        }
+        .padding(28)
+        .frame(width: 520, height: 640, alignment: .topLeading)
+        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 24))
+    }
+
+    /// 双向数值条：中心为零，左右伸长
+    private func valueBar(_ label: String, _ value: Double, scale: Double, color: Color) -> some View {
+        HStack(spacing: 10) {
+            Text(label).font(.system(size: 22, design: .monospaced).bold())
+                .foregroundStyle(.white).frame(width: 26)
+            GeometryReader { geo in
+                let half = geo.size.width / 2
+                let frac = min(max(value / scale, -1), 1)
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.12))
+                    Rectangle().fill(Color.white.opacity(0.4))
+                        .frame(width: 2).offset(x: half - 1)
+                    RoundedRectangle(cornerRadius: 6).fill(color)
+                        .frame(width: abs(frac) * half)
+                        .offset(x: frac >= 0 ? half : half - abs(frac) * half)
+                }
+            }
+            .frame(height: 22)
+            Text(String(format: "%+.2f", value))
+                .font(.system(size: 22, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.85))
+                .frame(width: 92, alignment: .trailing)
+        }
+    }
+
+    private var bottomBar: some View {
+        HStack(spacing: 28) {
+            Button(allDone ? "进入游戏 🍉" : "完成，进入游戏") { onFinish() }
+                .font(.title2.bold())
+                .focused($focus, equals: .finish)
+            Button("重新测试") {
+                done.removeAll()
+                current = 0
+                needRecenter = false
+                trail.removeAll()
+            }
+            .font(.title3)
+            .focused($focus, equals: .restart)
+            Button("跳过") { onSkip() }
                 .font(.title3)
-                .foregroundStyle(.white.opacity(0.8))
+                .focused($focus, equals: .skip)
+            Spacer()
+            Text("菜单键也可退出校准")
+                .font(.callout).foregroundStyle(.white.opacity(0.55))
         }
-    }
-
-    // MARK: - 主按钮（随步骤变化）
-    @ViewBuilder
-    private var primaryButton: some View {
-        switch step {
-        case 1:
-            Button("指向好了，下一步") { advance(to: 2) }
-                .font(.title2.bold())
-                .focused($focus, equals: .primary)
-        case 2:
-            // 按 Select 时体感校准与按钮点击都会触发，任一路径进第 3 步（幂等）
-            Button("按 Select 校准") { advance(to: 3) }
-                .font(.title2.bold())
-                .focused($focus, equals: .primary)
-        case 3:
-            Button(swingDone ? "完成" : "挥好了，完成") { advance(to: 4) }
-                .font(.title2.bold())
-                .focused($focus, equals: .primary)
-        default:
-            Button("进入游戏 🍉") { onFinish() }
-                .font(.title2.bold())
-                .focused($focus, equals: .primary)
-        }
-    }
-
-    private func advance(to next: Int) {
-        guard next > step else { return }
-        if next == 3 {
-            // 进试刀步时重置挥幅统计，从当前刀尖位置起算
-            minTipX = tip.x
-            maxTipX = tip.x
-            sawFastSwing = false
-            swingDone = false
-        }
-        withAnimation(.easeInOut(duration: 0.25)) { step = next }
-        focus = .primary
     }
 }

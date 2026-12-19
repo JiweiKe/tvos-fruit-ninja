@@ -1,3 +1,4 @@
+// 改动记录：2026-12-19 11:32 手柄复杂校准：新增 MotionSample 实时 ua/rr/g 数值回调（20Hz节流）；手柄A键回中同时重置刀尖到中心
 // 改动记录：2026-12-19 10:44 真机X轴反取反、垂直轴补强、降延迟（弹簧14->7/阻尼4.5->3/速度封顶6）
 // 改动记录：2026-12-18 新建 Siri 遥控器体感输入（GameController GCMotion 姿态映射虚拟刀尖）；同日加播放/暂停键静音切换
 // 改动记录：2026-12-18 修复编译错误：GCQuaternion 无 roll/pitch 成员，新增四元数转欧拉角扩展
@@ -30,6 +31,14 @@ import GameController
 ///
 /// 两路共用 onBladeMove，angularSpeed 为刀尖归一化速度的等效角速度，
 /// 供场景区分"挥刀"与"慢慢蹭"。无任何输入设备时本类静默。
+/// 手柄体感实时采样（校准页数值条用）
+struct MotionSample {
+    var controllerName = "未连接"
+    var uax = 0.0, uay = 0.0, uaz = 0.0
+    var rrx = 0.0, rry = 0.0, rrz = 0.0
+    var gx = 0.0, gy = 0.0, gz = 0.0
+}
+
 final class RemoteMotionController {
     /// 刀尖移动回调：参数为归一化坐标（x/y 均 0...1，原点左下），由 GameScene 换算成场景坐标
     var onBladeMove: ((_ normalized: CGPoint, _ angularSpeed: Double) -> Void)?
@@ -39,6 +48,8 @@ final class RemoteMotionController {
     var onMuteToggle: (() -> Void)?
     /// motion 诊断文本回调（校准页小字，节流约 4 次/秒）
     var onDiagnostic: ((String) -> Void)?
+    /// 实时 ua/rr/g 采样回调（校准页数值条，节流约 20 次/秒）
+    var onMotionSample: ((MotionSample) -> Void)?
 
     private var controllers: [GCController] = []
     private var observers: [NSObjectProtocol] = []
@@ -68,6 +79,7 @@ final class RemoteMotionController {
     private var motionCallbackCount = 0
     private var lastDiagTime: TimeInterval = 0
     private var lastDiagText = "motion: 未连接"
+    private var lastSampleTime: TimeInterval = 0
 
     func start() {
         let center = NotificationCenter.default
@@ -136,6 +148,8 @@ final class RemoteMotionController {
             if let m = c.motion {
                 self.centerGravity = m.gravity
             }
+            self.motionTip = CGPoint(x: 0.5, y: 0.5)
+            self.motionVel = .zero
             self.onCalibrated?()
         }
 
@@ -177,6 +191,15 @@ final class RemoteMotionController {
         guard hasGravity || ua.x != 0 || ua.y != 0 || ua.z != 0
                 || rr.x != 0 || rr.y != 0 || rr.z != 0 else { return }
         if hasGravity, centerGravity == nil { centerGravity = g }
+        let sampleNow = ProcessInfo.processInfo.systemUptime
+        if sampleNow - lastSampleTime >= 0.05 {
+            lastSampleTime = sampleNow
+            onMotionSample?(MotionSample(
+                controllerName: c.vendorName ?? c.productCategory,
+                uax: ua.x, uay: ua.y, uaz: ua.z,
+                rrx: rr.x, rry: rr.y, rrz: rr.z,
+                gx: g.x, gy: g.y, gz: g.z))
+        }
 
         // 积分映射：userAcceleration（平移挥动）+ rotationRate（转动挥动）
         // 共同驱动刀尖速度，gravity 倾斜作回中弹簧，松手/静止自动回中附近。

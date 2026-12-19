@@ -1,3 +1,4 @@
+// 改动记录：2026-12-19 11:32 转发手柄实时采样给校准页数值条
 // 改动记录：2026-12-18 新建游戏场景（抛射/刀光轨迹/切判定/连击/扣命/炸弹）；同日接入合成音效与静音切换；同日加校准指引模式（暂停游戏、体感数据转发给指引页）；同日视觉升级：细刀光辉光丝带+果汁拖尾、木板墙背景、果汁飞溅粒子
 // 改动记录：2026-12-19 转发 motion 诊断文本给校准页；无限生命不扣命不结束
 // 改动记录：2026-12-19 体感灵敏度档位设置入口（低/中/高，记住选择）
@@ -51,6 +52,7 @@ final class GameScene: SKScene {
     var onGuideCalibrated: (() -> Void)?
     /// motion 诊断文本转发（校准页小字）
     var onMotionDiagnostic: ((String) -> Void)?
+    var onMotionSample: ((MotionSample) -> Void)?
 
     /// 体感灵敏度 0=低 1=中 2=高，立即生效并记住
     func setMotionSensitivity(_ level: Int) {
@@ -97,6 +99,9 @@ final class GameScene: SKScene {
                                 y: normalized.y * self.size.height)
                 self.addBladePoint(p, time: CACurrentMediaTime())
             }
+        }
+        motion.onMotionSample = { [weak self] sample in
+            DispatchQueue.main.async { [weak self] in self?.onMotionSample?(sample) }
         }
         motion.onDiagnostic = { [weak self] text in
             DispatchQueue.main.async { [weak self] in self?.onMotionDiagnostic?(text) }

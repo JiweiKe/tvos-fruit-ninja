@@ -1,3 +1,4 @@
+// 改动记录：2026-12-19 11:32 校准页重做为手柄复杂校准（去遥控器步骤），传实时采样
 // 改动记录：2026-12-18 新建主界面（SpriteKit 场景 + HUD + 游戏结束重开）；同日加静音按钮；同日加首次进入校准指引（UserDefaults 标记、HUD 可重进）
 // 改动记录：2026-12-18 校准指引打开时隐藏 HUD 与底部事件文字，修与指引页文字重叠透出
 // 改动记录：2026-12-19 motion 诊断文本状态，传校准页小字显示
@@ -18,6 +19,7 @@ struct ContentView: View {
     @State private var guideCalibratedTick = 0
     @FocusState private var gameOverFocus: Bool
     @State private var motionDiagnostic = "motion诊断: 等待控制器…"
+    @State private var motionSample = MotionSample()
     @State private var sensitivity: Int = {
         let v = UserDefaults.standard.integer(forKey: "fruitNinjaMotionSensitivity")
         return [0, 1, 2].contains(v)
@@ -58,6 +60,7 @@ struct ContentView: View {
                     angularSpeed: guideAngularSpeed,
                     calibratedTick: guideCalibratedTick,
                     diagnostic: motionDiagnostic,
+                    sample: motionSample,
                     sensitivity: $sensitivity,
                     onSensitivityChange: { scene.setMotionSensitivity($0) },
                     onFinish: { closeGuide() },
@@ -75,6 +78,7 @@ struct ContentView: View {
             }
             scene.onGuideCalibrated = { guideCalibratedTick += 1 }
             scene.onMotionDiagnostic = { motionDiagnostic = $0 }
+            scene.onMotionSample = { motionSample = $0 }
             scene.setGuideActive(showGuide)
         }
         .onChange(of: state.isGameOver) { _, over in
