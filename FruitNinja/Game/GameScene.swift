@@ -1,6 +1,7 @@
 // 改动记录：2026-12-18 新建游戏场景（抛射/刀光轨迹/切判定/连击/扣命/炸弹）；同日接入合成音效与静音切换；同日加校准指引模式（暂停游戏、体感数据转发给指引页）；同日视觉升级：细刀光辉光丝带+果汁拖尾、木板墙背景、果汁飞溅粒子
 // 改动记录：2026-12-19 转发 motion 诊断文本给校准页；无限生命不扣命不结束
 // 改动记录：2026-12-19 体感灵敏度档位设置入口（低/中/高，记住选择）
+// 改动记录：2026-12-19 10:25 连击窗口0.45s改3s（水果约1.1s一波，旧窗口连击永远保持不住，用户实机反馈）；漏掉/炸弹仍清零
 import QuartzCore
 import SpriteKit
 import UIKit
@@ -20,7 +21,7 @@ final class GameScene: SKScene {
     private let fruitRadius: CGFloat = 72
     private let minBladeSpeed: CGFloat = 900      // px/s，低于此速度不切
     private let bladeTrailLifetime: TimeInterval = 0.16
-    private let comboWindow: TimeInterval = 0.45  // 连击判定窗口
+    private let comboWindow: TimeInterval = 3.0  // 连击判定窗口（须大于刷果间隔~1.1s）
 
     // MARK: - 状态
     private var fruits: [FruitNode] = []
