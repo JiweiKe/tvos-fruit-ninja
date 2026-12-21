@@ -1,0 +1,69 @@
+# 改动记录：2026-12-22 新建 iPhone 版云编译：macos-15-intel 未签名 IPA，Release tag ios-build-<run_number>，供 Sideloadly/SideStore 免费账号自签
+name: Build iOS
+
+concurrency:
+  group: build-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    paths:
+      - "FruitNinja/**"
+      - "FruitNinjaIOS/**"
+      - "project.yml"
+      - ".github/workflows/build-ios.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (iOS device, unsigned)
+        run: |
+          xcodebuild \
+            -project FruitNinja.xcodeproj \
+            -scheme FruitNinjaIOS \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -configuration Release \
+            -derivedDataPath build-ios \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          APP=$(find build-ios/Build/Products -maxdepth 2 -name 'FruitNinjaIOS.app' | head -1)
+          echo "app: $APP"
+          test -n "$APP"
+          rm -rf Payload FruitNinjaIOS-unsigned.ipa
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry FruitNinjaIOS-unsigned.ipa Payload
+          ls -lh FruitNinjaIOS-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FruitNinjaIOS-unsigned-ipa
+          path: FruitNinjaIOS-unsigned.ipa
+
+      - name: Create GitHub Release with IPA
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ios-build-${{ github.run_number }}
+          name: ios-build-${{ github.run_number }}
+          body: 未签名 iPhone IPA（竖屏手指划切），供 Sideloadly/SideStore 用免费 Apple 账号自签后装到 iPhone，7 天一续。
+          files: FruitNinjaIOS-unsigned.ipa

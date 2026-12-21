@@ -1,3 +1,4 @@
+// 改动记录：2026-12-22 iPhone 版：物理量按场景高度缩放、手指触摸划切（合并触摸点）、遥控器/校准代码条件编译隔离到 tvOS
 // 改动记录：2026-12-19 11:32 转发手柄实时采样给校准页数值条
 // 改动记录：2026-12-18 新建游戏场景（抛射/刀光轨迹/切判定/连击/扣命/炸弹）；同日接入合成音效与静音切换；同日加校准指引模式（暂停游戏、体感数据转发给指引页）；同日视觉升级：细刀光辉光丝带+果汁拖尾、木板墙背景、果汁飞溅粒子
 // 改动记录：2026-12-19 转发 motion 诊断文本给校准页；无限生命不扣命不结束
@@ -17,10 +18,18 @@ import UIKit
 final class GameScene: SKScene {
     weak var state: GameState?
 
-    // MARK: - 常量
-    private let gravity: CGFloat = -1500          // px/s²
+    // MARK: - 常量（以 tvOS 1920×1080 为基准，iOS 竖屏按高度等比缩放）
+    private var unit: CGFloat { size.height / 1080 }
+    private var gravity: CGFloat { -1500 * unit }  // px/s²
+    #if os(iOS)
+    private var fruitRadius: CGFloat { size.width * 0.062 }
+    private let minBladeSpeed: CGFloat = 650       // 手指划切阈值 px/s
+    private let bladeScale: CGFloat = 1.5
+    #else
     private let fruitRadius: CGFloat = 72
-    private let minBladeSpeed: CGFloat = 900      // px/s，低于此速度不切
+    private let minBladeSpeed: CGFloat = 900       // px/s，低于此速度不切
+    private let bladeScale: CGFloat = 1
+    #endif
     private let bladeTrailLifetime: TimeInterval = 0.16
     private let comboWindow: TimeInterval = 3.0  // 连击判定窗口（须大于刷果间隔~1.1s）
 
@@ -42,21 +51,27 @@ final class GameScene: SKScene {
     private var running = true
     /// 分数镜像：GameState 是 @MainActor，场景主循环里同步读它不合规，自己存一份
     private var scoreMirror = 0
+#if os(tvOS)
     private let motion = RemoteMotionController()
+#endif
     let sound = SoundEngine()
     /// 静音状态变化回调（界面按钮/遥控器播放暂停键触发时同步 UI）
     var onMuteChanged: ((Bool) -> Void)?
     /// 校准指引模式：游戏暂停，体感刀尖数据转发给指引页画光点/判挥动
     private(set) var guideActive = false
+    #if os(tvOS)
     var onGuideMotion: ((_ tip: CGPoint, _ angularSpeed: Double) -> Void)?
     var onGuideCalibrated: (() -> Void)?
     /// motion 诊断文本转发（校准页小字）
     var onMotionDiagnostic: ((String) -> Void)?
     var onMotionSample: ((MotionSample) -> Void)?
+    #endif
 
     /// 体感灵敏度 0=低 1=中 2=高，立即生效并记住
     func setMotionSensitivity(_ level: Int) {
+        #if os(tvOS)
         motion.sensitivityLevel = level
+        #endif
         UserDefaults.standard.set(level, forKey: "fruitNinjaMotionSensitivity")
     }
 
@@ -84,6 +99,7 @@ final class GameScene: SKScene {
         bladeCore.fillColor = SKColor(white: 1, alpha: 0.95)
         addBackdrop()
 
+#if os(tvOS)
         motion.onBladeMove = { [weak self] normalized, angularSpeed in
             // GCMotion 回调队列不保证主线程，场景操作切回主线程
             DispatchQueue.main.async { [weak self] in
@@ -118,10 +134,13 @@ final class GameScene: SKScene {
             self?.toggleMute()
         }
         motion.start()
+#endif
     }
 
     override func willMove(from view: SKView) {
+        #if os(tvOS)
         motion.stop()
+        #endif
     }
 
     private func addBackdrop() {
@@ -246,7 +265,7 @@ final class GameScene: SKScene {
             let kind = FruitKind.random()
             let x = CGFloat.random(in: size.width * 0.15...size.width * 0.85)
             // 初速向上，横向朝画面中心收拢，抛物线顶点约在屏幕上半部
-            let vy = CGFloat.random(in: 1250...1550)
+            let vy = CGFloat.random(in: 1250...1550) * unit
             let vx = (size.width / 2 - x) * CGFloat.random(in: 0.15...0.35)
             let fruit = FruitNode(kind: kind, radius: fruitRadius,
                                   velocity: CGVector(dx: vx, dy: vy))
@@ -337,6 +356,33 @@ final class GameScene: SKScene {
     }
 
     // MARK: - 刀光与切判定
+    #if os(iOS)
+    /// 手指划切：落点起刀，移动用合并触摸点补齐轨迹，抬手收刀
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard running, let touch = touches.first else { return }
+        bladePoints.removeAll()
+        addBladePoint(touch.location(in: self), time: CACurrentMediaTime())
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard running, let touch = touches.first else { return }
+        let coalesced = event?.coalescedTouches(for: touch) ?? [touch]
+        for t in coalesced {
+            addBladePoint(t.location(in: self),
+                          time: CACurrentMediaTime())
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        bladePoints.removeAll()
+        redrawBlade()
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        bladePoints.removeAll()
+        redrawBlade()
+    }
+    #else
     /// 触控板滑动（tvOS 间接触摸，location 已映射到场景坐标）
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard running, let touch = touches.first else { return }
@@ -347,6 +393,7 @@ final class GameScene: SKScene {
         bladePoints.removeAll()
         redrawBlade()
     }
+    #endif
 
     private func addBladePoint(_ point: CGPoint, time: TimeInterval) {
         guard running, !guideActive else { return }
@@ -434,9 +481,9 @@ final class GameScene: SKScene {
         bladeJuice.fillColor = (juicy ? juiceTrailColor
                                 : SKColor(red: 0.55, green: 0.90, blue: 1.0, alpha: 1))
             .withAlphaComponent(juicy ? 0.55 : 0.30)
-        bladeGlow.path = ribbon(maxWidth: 13)
-        bladeJuice.path = ribbon(maxWidth: 6.5)
-        bladeCore.path = ribbon(maxWidth: 2.6)
+        bladeGlow.path = ribbon(maxWidth: 13 * bladeScale)
+        bladeJuice.path = ribbon(maxWidth: 6.5 * bladeScale)
+        bladeCore.path = ribbon(maxWidth: 2.6 * bladeScale)
     }
 
     private func sliceAlongSegment(from a: CGPoint, to b: CGPoint,

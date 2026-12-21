@@ -1,3 +1,4 @@
+// 改动记录：2026-12-22 新增 iPhone 竖屏界面（开始/HUD/暂停/结束重开，手指划切）；tvOS 界面条件编译隔离
 // 改动记录：2026-12-19 11:32 校准页重做为手柄复杂校准（去遥控器步骤），传实时采样
 // 改动记录：2026-12-18 新建主界面（SpriteKit 场景 + HUD + 游戏结束重开）；同日加静音按钮；同日加首次进入校准指引（UserDefaults 标记、HUD 可重进）
 // 改动记录：2026-12-18 校准指引打开时隐藏 HUD 与底部事件文字，修与指引页文字重叠透出
@@ -9,6 +10,7 @@ import SwiftUI
 import UIKit
 import SpriteKit
 
+#if os(tvOS)
 struct ContentView: View {
     @StateObject private var state = GameState()
     @State private var isMuted = UserDefaults.standard.bool(forKey: "fruitNinjaMuted")
@@ -237,3 +239,4 @@ struct SmallCapsuleButtonStyle: ButtonStyle {
             .opacity(selected || isFocused ? 1 : 0.55)
     }
 }
+#endif

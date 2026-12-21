@@ -1,10 +1,12 @@
 # 改动记录：2026-12-18 新建 XcodeGen 工程描述（tvOS 17+，供 GitHub Actions 生成 .xcodeproj 后编译）
 # 改动记录：2026-12-18 配置 Brand Assets App 图标（照消消乐 build-9 正确结构）并声明 CFBundleIcons
+# 改动记录：2026-12-22 新增 iPhone target（竖屏、共享游戏代码、排除遥控器/校准文件、独立 AppIcon）
 name: FruitNinja
 options:
   bundleIdPrefix: com.example
   deploymentTarget:
     tvOS: "17.0"
+    iOS: "17.0"
   createIntermediateGroups: true
 targets:
   FruitNinja:
@@ -35,11 +37,52 @@ targets:
         CURRENT_PROJECT_VERSION: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: "App Icon & Top Shelf Image"
         ENABLE_PREVIEWS: "YES"
+  FruitNinjaIOS:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: FruitNinja
+        excludes:
+          - "Info.plist"
+          - "Assets.xcassets"
+          - "Views/CalibrationGuideView.swift"
+          - "Input/RemoteMotionController.swift"
+      - path: FruitNinjaIOS/Assets.xcassets
+    info:
+      path: FruitNinjaIOS/Info.plist
+      properties:
+        CFBundleDisplayName: 水果忍者
+        UILaunchStoryboardName: ""
+        UIRequiresFullScreen: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.fruitninja
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.9"
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: "AppIcon"
+        ENABLE_PREVIEWS: "YES"
+
 schemes:
   FruitNinja:
     build:
       targets:
         FruitNinja: all
+    run:
+      config: Debug
+    archive:
+      config: Release
+  FruitNinjaIOS:
+    build:
+      targets:
+        FruitNinjaIOS: all
     run:
       config: Debug
     archive:
