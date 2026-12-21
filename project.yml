@@ -1,6 +1,6 @@
 # 改动记录：2026-12-18 新建 XcodeGen 工程描述（tvOS 17+，供 GitHub Actions 生成 .xcodeproj 后编译）
 # 改动记录：2026-12-18 配置 Brand Assets App 图标（照消消乐 build-9 正确结构）并声明 CFBundleIcons
-# 改动记录：2026-12-22 新增 iPhone target（竖屏、共享游戏代码、排除遥控器/校准文件、独立 AppIcon）
+# 改动记录：2026-12-22 新增 iPhone target（竖屏、共享游戏代码、排除遥控器/校准文件、独立 AppIcon）；同日修 iOS asset catalog 引用（首版 IPA 无图标）
 name: FruitNinja
 options:
   bundleIdPrefix: com.example
@@ -48,7 +48,9 @@ targets:
           - "Assets.xcassets"
           - "Views/CalibrationGuideView.swift"
           - "Input/RemoteMotionController.swift"
-      - path: FruitNinjaIOS/Assets.xcassets
+      - path: FruitNinjaIOS
+        excludes:
+          - "Info.plist"
     info:
       path: FruitNinjaIOS/Info.plist
       properties:
