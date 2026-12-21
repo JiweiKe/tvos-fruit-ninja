@@ -48,9 +48,8 @@ targets:
           - "Assets.xcassets"
           - "Views/CalibrationGuideView.swift"
           - "Input/RemoteMotionController.swift"
-      - path: FruitNinjaIOS
-        excludes:
-          - "Info.plist"
+      - path: FruitNinjaIOS/Assets.xcassets
+        buildPhase: resources
     info:
       path: FruitNinjaIOS/Info.plist
       properties:
